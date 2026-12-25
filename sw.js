@@ -1,6 +1,6 @@
 // ファイルを変更して公開するときは、必ず VERSION を上げる（上げないと端末に届かない）
-const VERSION = 'micnote-2';
-const FILES = ['./', 'style.css', 'config.js', 'ui.js', 'store.js', 'google.js', 'app.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
+const VERSION = 'micnote-3';
+const FILES = ['./', 'style.css', 'config.js', 'ui.js', 'store.js', 'google.js', 'tasks.js', 'app.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(
   caches.open(VERSION).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(

@@ -1,18 +1,13 @@
 import { $, h, ic, doodle, MEMO_ICONS, ymd, hm, parse, addD, today, WD, dayLabel, toast, ask } from './ui.js';
 import * as S from './store.js';
 import * as G from './google.js';
+import * as T from './tasks.js';
 
-const ST = { todo: ['未着手', 'gray'], doing: ['進行中', 'blue'], done: ['完了', 'green'] };
-const PR = { high: ['高', 'red-t'], mid: ['中', 'yellow'], low: ['低', 'gray'] };
-const TC = ['purple', 'blue', 'green', 'yellow', 'red-t'];
 const pref = (k, d) => { try { return JSON.parse(localStorage.getItem('micnote.' + k)) ?? d; } catch { return d; } };
 const setPref = (k, v) => localStorage.setItem('micnote.' + k, JSON.stringify(v));
-const pill = ([t, c]) => h('span.pill.' + c, null, t);
-const tagPill = t => pill([t, TC[[...t].reduce((a, c) => a + c.codePointAt(0), 0) % TC.length]]);
-
-let tab = pref('tab', 'home'), view = pref('view', 'list'), tagF = '', q = '';
+let tab = pref('tab', 'home'), view = pref('view', 'list'), listF = '', q = '';
 let sel = today(), month = sel.slice(0, 7), cals = [], hidden = new Set(pref('hidden', []));
-const evs = new Map(); let calMsg = '', loading = 0, syncing = false, syncMsg = '';
+const evs = new Map(); let calMsg = '', loading = 0, syncing = false, syncMsg = '', tSync = false, tMsg = '';
 
 /* ---------- 予定データ ---------- */
 const range = m => { const a = parse(m + '-01'); a.setDate(1 - a.getDay()); const s = ymd(a); return [s, addD(s, 42)]; };
@@ -63,18 +58,48 @@ async function doSync() {
 }
 S.onChange(t => { if (t === 'error') toast('端末に保存できませんでした。空き容量を確認してください'); else { syncSoon(); render(); } });
 
+/* ---------- タスク：接続中は Googleタスク、未接続なら端末内 ---------- */
+const gt = () => G.linked('tasks');
+const Tk = {
+  all: () => gt() ? T.all() : S.live('task'),
+  get: id => { const t = gt() ? T.get(id) : S.items.get(id); return t && !t.deleted ? t : null; },
+  save(id, p) { if (gt()) T.save(id, p); else S.save({ ...(this.get(id) || { id, kind: 'task', title: '', status: 'todo', due: '', note: '', doneAt: 0, created: Date.now() }), ...p }); },
+  remove(id) { if (gt()) return T.remove([id, ...T.kids(id).map(k => k.id)]); const o = S.items.get(id); S.remove(o); return () => S.save({ ...o }); },
+};
+let tt;
+const tasksSoon = (ms = 3000) => { clearTimeout(tt); tt = setTimeout(syncTasks, ms); };
+async function syncTasks() {
+  if (!G.active('tasks') || !navigator.onLine) return;
+  tSync = true; render();
+  try {
+    const r = await T.sync(); tMsg = r.lost ? '一部の変更をGoogleタスクに反映できませんでした。' + r.lost : '';
+    if (r.first) S.live('task').forEach(S.remove);
+    if (r.switched) toast('別のアカウントのGoogleタスクに切り替えました');
+    if (cur?.task && (r.switched || r.has(cur.id))) cur.refresh();
+  } catch (e) { tMsg = e.code === 'auth' ? '' : e.message || 'Googleタスクを同期できませんでした'; }
+  tSync = false; render(); if (T.pending() && !tMsg) tasksSoon(T.due() ? 800 : 7500);
+}
+T.onChange(t => { if (t === 'error') toast('端末に保存できませんでした。空き容量を確認してください'); else { tasksSoon(); render(); } });
+async function linkTasks() {
+  const n = S.live('task').length;
+  if (n && !await ask(`Googleタスクの内容に揃えるため、MicNoteに今あるタスク${n}件は、接続後に削除されます。`, 'つなぐ')) return;
+  await S.flush(); G.login('tasks');
+}
+const refreshAll = () => { doSync(); refreshCal(); syncTasks(); };
+async function reconnect() { await S.flush(); await T.flush(); G.login(G.lapsed()[0]); }
+
 /* ---------- 部品 ---------- */
 const chk = (on, label, fn) => h('button.cb', { role: 'checkbox', 'aria-checked': String(!!on), 'aria-label': label, onclick: fn }, h('i'));
 function setDone(t, on) {
-  S.save({ ...t, status: on ? 'done' : 'todo', doneAt: on ? Date.now() : 0 });
-  if (on) toast('完了にしました', '元に戻す', () => S.save({ ...S.items.get(t.id), status: t.status, doneAt: 0 }));
+  const p = v => ({ status: v ? 'done' : 'todo', doneAt: v ? Date.now() : 0 });
+  Tk.save(t.id, p(on)); if (on) toast('完了にしました', '元に戻す', () => Tk.save(t.id, p(false)));
 }
+const listName = id => T.getLists().find(l => l.id === id)?.name || '';
 function taskMeta(t) {
-  const m = [];
+  const up = t.parent && T.get(t.parent), m = [];
   if (t.due) m.push(h('span' + (t.due < today() && t.status !== 'done' ? '.late' : ''), null, dayLabel(t.due)));
-  if (t.status === 'doing') m.push(pill(ST.doing));
-  if (t.pri) m.push(pill(['優先度 ' + PR[t.pri][0], PR[t.pri][1]]));
-  m.push(...t.tags.map(tagPill));
+  if (up) m.push(h('span', null, `「${up.title || '無題'}」のサブタスク`));
+  if (gt() && T.getLists().length > 1 && !(tab === 'task' && listF)) m.push(h('span.pill', null, listName(t.list)));
   return m.length ? h('span.meta', null, m) : null;
 }
 const taskRow = t => h('div.item' + (t.status === 'done' ? '.done' : ''), null, chk(t.status === 'done', `${t.title || '無題'}を完了にする`, () => setDone(t, t.status !== 'done')),
@@ -84,46 +109,51 @@ const evRow = (e, day) => {
   return h('button.ev', { bg: c?.color, onclick: () => openEvent(e) }, h('time', null, !s ? '終日' : a === day ? hm(s) : '〜'), h('span.bar'),
     h('span', null, h('span.t', null, e.title), h('span.m', null, [s ? `${a !== b ? dayLabel(a) + ' ' : ''}${hm(s)}–${a !== b ? dayLabel(b) + ' ' : ''}${hm(new Date(e.end.dateTime))}` : a !== b ? `${dayLabel(a)}–${dayLabel(b)}` : '', e.place, c && !c.primary ? c.name : ''].filter(Boolean).join('　'))));
 };
-const order = (a, b) => (a.due || '9') < (b.due || '9') ? -1 : (a.due || '9') > (b.due || '9') ? 1 : ({ high: 0, mid: 1, '': 2, low: 3 }[a.pri] - { high: 0, mid: 1, '': 2, low: 3 }[b.pri]) || a.created - b.created;
+const order = (a, b) => (a.due || '9') < (b.due || '9') ? -1 : (a.due || '9') > (b.due || '9') ? 1 : (a.pos || '') < (b.pos || '') ? -1 : (a.pos || '') > (b.pos || '') ? 1 : a.created - b.created;
 const memoText = m => m.blocks.map(b => b.x).filter(Boolean).join(' ');
 const memos = () => S.live('memo').sort((a, b) => b.pin - a.pin || b.updated - a.updated);
 const empty = (t, s, b, f) => h('div.empty', null, doodle(), h('b', null, t), s, h('div', null, h('button.btn', { onclick: f }, ic('plus', 's'), b)));
+const noteBox = (icon, msg, btn, fn) => h('div.note', null, ic(icon), h('span', null, msg), h('button.btn', { onclick: fn }, btn));
+const expNote = () => noteBox('sync', '接続の期限が切れました。前回の内容を表示しています', '再接続', reconnect);
 function gNote() {
-  if (!G.linked()) return h('div.note', null, ic('cal'), h('span', null, 'Googleカレンダーをつなぐと予定が表示されます'), h('button.btn', { onclick: () => G.configured ? G.login() : openSettings() }, 'つなぐ'));
-  if (!G.active()) return h('div.note', null, ic('sync'), h('span', null, '接続の期限が切れました。前回の内容を表示しています'), h('button.btn', { onclick: async () => { await S.flush(); G.login(); } }, '再接続'));
-  return calMsg ? h('div.note', null, ic('sync'), h('span', null, calMsg), h('button.btn', { onclick: refreshCal }, '再試行')) : null;
+  if (!G.linked()) return noteBox('cal', 'Googleカレンダーをつなぐと予定が表示されます', 'つなぐ', () => G.configured ? G.login() : openSettings());
+  return !G.active() ? expNote() : calMsg ? noteBox('sync', calMsg, '再試行', refreshCal) : null;
+}
+function tNote() {
+  if (!gt()) return noteBox('task', 'Googleタスクと同期できます。カレンダーと別のアカウントも選べます', 'つなぐ', () => G.configured ? linkTasks() : openSettings());
+  return !G.active('tasks') ? expNote() : tMsg ? noteBox('sync', tMsg, '再試行', syncTasks) : null;
 }
 
 /* ---------- 画面 ---------- */
 const V = {
   home() {
     const t = today(), d = new Date(), ev = evOn(t, t.slice(0, 7));
-    const ts = S.live('task').filter(x => x.status !== 'done' && (x.due && x.due <= t || x.status === 'doing')).sort(order), ms = memos().slice(0, 8);
+    const ts = Tk.all().filter(x => x.status !== 'done' && x.due && x.due <= t).sort(order), ms = memos().slice(0, 8);
     return [h('div.top', null, h('img', { src: 'icons/icon.svg', alt: '' }), 'MicNote', h('span.sp'),
-      G.active() ? h('button.ib' + (syncing || loading ? '.spin' : ''), { 'aria-label': '今すぐ更新', onclick() { doSync(); refreshCal(); } }, ic('sync')) : null,
+      G.active() || G.active('tasks') ? h('button.ib' + (syncing || loading || tSync ? '.spin' : ''), { 'aria-label': '今すぐ更新', onclick: refreshAll }, ic('sync')) : null,
       h('button.ib', { 'aria-label': '設定', onclick: openSettings }, ic('gear'))),
     h('h1', null, h('small', null, `${d.getFullYear()}年`), `${d.getMonth() + 1}月${d.getDate()}日 ${WD[d.getDay()]}曜日`),
     h('h2', null, ic('cal', 's'), '今日の予定'), gNote(), G.linked() ? ev.length ? ev.map(e => evRow(e, t)) : h('p.muted', null, loading && !evs.has(t.slice(0, 7)) ? '読み込み中…' : '今日の予定はありません') : null,
     h('h2', null, ic('task', 's'), '今日のタスク', ts.length ? h('span.n', null, ts.length) : null, h('button', { onclick: () => go('task') }, 'すべて')),
-    ts.length ? ts.map(taskRow) : h('p.muted', null, '今日が期限のタスクはありません'), h('button.new', { onclick: () => openTask(null, { due: t }) }, ic('plus', 's'), '今日のタスクを追加'),
+    gt() && (G.active('tasks') || !G.linked() || G.active()) ? tNote() : null, ts.length ? ts.map(taskRow) : h('p.muted', null, '今日が期限のタスクはありません'), h('button.new', { onclick: () => openTask(null, { due: t }) }, ic('plus', 's'), '今日のタスクを追加'),
     h('h2', null, ic('memo', 's'), '最近のメモ', ms.length ? h('button', { onclick: () => go('memo') }, 'すべて') : null),
     ms.length ? h('div.recent', null, ms.map(m => h('button.mcard', { onclick: () => openMemo(m) }, h('span.cov'), ic(m.icon, 'l'), h('b', null, m.title || memoText(m).slice(0, 40) || '無題')))) : h('button.new', { onclick: () => openMemo() }, ic('plus', 's'), '最初のメモを書く')];
   },
   task() {
-    let ts = S.live('task'); const t = today(), tags = [...new Set(ts.flatMap(x => x.tags))].sort();
-    if (tagF && !tags.includes(tagF)) tagF = '';
-    if (tagF) ts = ts.filter(x => x.tags.includes(tagF));
-    const op = ts.filter(x => x.status !== 'done').sort(order), dn = ts.filter(x => x.status === 'done').sort((a, b) => b.doneAt - a.doneAt);
-    const head = [h('h1', null, 'タスク'), h('div.views', null, [['list', 'リスト'], ['board', 'ボード'], ['done', '完了']].map(([k, n]) => h('button', { 'aria-pressed': String(view === k), onclick() { setPref('view', view = k); render(); } }, n))),
-      tags.length ? h('div.chips', null, tags.map(g => h('button', { 'aria-pressed': String(tagF === g), onclick() { tagF = tagF === g ? '' : g; render(); } }, g))) : null];
-    const nt = p => openTask(null, { ...p, tags: tagF ? [tagF] : [] });
-    if (view === 'board') return [head, h('div.board', { id: 'board' }, Object.entries(ST).map(([k, s]) => { const l = (k === 'done' ? dn : op).filter(x => x.status === k); return h('div.col', null, h('header', null, pill(s), l.length), l.slice(0, 50).map(x => h('button.bcard', { onclick: () => openTask(x) }, x.title || '無題', taskMeta(x))), h('button.new', { onclick: () => nt({ status: k }) }, ic('plus', 's'), '新規')); }))];
-    if (view === 'done') return [head, dn.length ? dn.slice(0, 200).map(taskRow) : h('p.muted', null, '完了したタスクはまだありません')];
+    const t = today(), ls = gt() ? T.getLists() : [];
+    if (listF && !ls.some(l => l.id === listF)) listF = '';
+    const ts = Tk.all().filter(x => !listF || x.list === listF), op = ts.filter(x => x.status !== 'done').sort(order), dn = ts.filter(x => x.status === 'done').sort((a, b) => b.doneAt - a.doneAt);
+    const chip = (id, n) => h('button', { 'aria-pressed': String(listF === id), onclick() { listF = id; render(); } }, n);
+    const head = [h('h1', null, 'タスク'), h('div.views', null, [['list', 'リスト'], ['done', '完了']].map(([k, n]) => h('button', { 'aria-pressed': String(view === k), onclick() { setPref('view', view = k); render(); } }, n))),
+      ls.length > 1 ? h('div.chips', { id: 'lists' }, chip('', 'すべて'), ls.map(l => chip(l.id, l.name))) : null, tNote()];
+    if (gt() && !T.isReady()) return [head, h('p.muted', null, tSync ? '読み込み中…' : 'Googleタスクをまだ読み込めていません')];
+    const nt = () => openTask();
+    if (view === 'done') return [head, dn.length ? dn.slice(0, 200).map(taskRow) : h('p.muted', null, '完了したタスクはまだありません'), gt() ? h('p.muted', null, '過去90日に完了したタスクを表示しています') : null];
     const gs = [['期限切れ', op.filter(x => x.due && x.due < t)], ['今日', op.filter(x => x.due === t)], ['今後', op.filter(x => x.due > t)], ['期限なし', op.filter(x => !x.due)]];
-    return [head, op.length ? [gs.map(([n, l]) => l.length ? [h('h2', null, n, h('span.n', null, l.length)), l.map(taskRow)] : null), h('button.new', { onclick: () => nt() }, ic('plus', 's'), '新規')] : empty('やることはありません', '思いついたことから書き出してみましょう', 'タスクを追加', () => nt())];
+    return [head, op.length ? [gs.map(([n, l]) => l.length ? [h('h2', null, n, h('span.n', null, l.length)), l.map(taskRow)] : null), h('button.new', { onclick: nt }, ic('plus', 's'), '新規')] : empty('やることはありません', '思いついたことから書き出してみましょう', 'タスクを追加', nt)];
   },
   cal() {
-    const [a] = range(month), t = today(), ts = S.live('task').filter(x => x.due), dt = ts.filter(x => x.due === sel).sort(order), ev = evOn(sel, month);
+    const [a] = range(month), t = today(), ts = Tk.all().filter(x => x.due), dt = ts.filter(x => x.due === sel).sort(order), ev = evOn(sel, month);
     let x0, y0;
     const cells = Array.from({ length: addD(a, 35).slice(0, 7) === month ? 42 : 35 }, (_, i) => {
       const d = addD(a, i), l = [...evOn(d, month).map(e => h('span', { bg: calOf(e.cal)?.color }, e.title)), ...ts.filter(x => x.due === d && x.status !== 'done').map(x => h('span.tk', null, x.title || '無題'))];
@@ -155,7 +185,7 @@ function render() { raf ||= requestAnimationFrame(() => { raf = 0; draw(); }); }
 function draw() {
   const m = $('#main'), a = document.activeElement;
   if (a?.id === 'q' && tab === 'memo') { $('#mlist').replaceChildren(...memoList()); return; }
-  const keep = ['board', 'calchips'].map(i => [i, document.getElementById(i)?.scrollLeft]);
+  const keep = ['lists', 'calchips'].map(i => [i, document.getElementById(i)?.scrollLeft]);
   m.replaceChildren(...[V[tab]()].flat(9).filter(x => x != null && x !== false));
   for (const [i, x] of keep) { const e = document.getElementById(i); if (e && x) e.scrollLeft = x; }
   $('#tabs').replaceChildren(...[['home', 'ホーム'], ['task', 'タスク'], ['+'], ['cal', 'カレンダー'], ['memo', 'メモ']].map(([k, n]) => k === '+' ? h('button.add', { 'aria-label': '新しく作る', onclick: addMenu }, h('span', null, ic('plus'))) : h('button', { 'aria-current': tab === k ? 'page' : null, onclick: () => go(k) }, ic(k), n)));
@@ -192,17 +222,24 @@ const prop = (icon, label, ctl) => { const lab = ctl.matches?.('input,select'); 
 function del(it, name) { const old = S.items.get(it.id); cur.end = null; closePage(); if (old) { S.remove(old); toast(name + 'を削除しました', '元に戻す', () => S.save({ ...old })); } }
 
 function openTask(t0, init) {
-  const id = t0?.id || S.newId(); let t = { ...(t0 || { id, kind: 'task', title: '', status: 'todo', due: '', pri: '', tags: [], note: '', doneAt: 0, created: Date.now(), ...init }) };
-  const up = p => { t = { ...t, ...(S.items.get(id)?.deleted ? {} : S.items.get(id)), ...p }; S.save(t); };
-  const opts = (map, key, none) => { const w = h('div.opts'); const d = () => w.replaceChildren(...Object.entries(map).map(([k, v]) => h('button', { 'aria-pressed': String(t[key] === k), onclick() { up({ [key]: none && t[key] === k ? '' : k, ...(key === 'status' ? { doneAt: k === 'done' ? Date.now() : 0 } : {}) }); d(); } }, pill(v)))); d(); return w; };
+  if (!t0 && gt() && !T.getLists().length) return toast('Googleタスクの読み込みが終わってからお試しください');
+  const id = t0?.id || S.newId(), last = pref('lastList', '');
+  let t = { ...(t0 || { id, title: '', note: '', due: '', status: 'todo', ...(gt() ? { list: listF || (T.getLists().some(l => l.id === last) ? last : T.getLists()[0].id) } : {}), ...init }) };
+  // 新規は最初の保存で全項目を渡し、以後は変わった項目だけを渡す
+  const up = p => { t = { ...t, ...p }; const { id: _, ...full } = t; Tk.save(id, Tk.get(id) ? p : full); };
+  const end = () => { const n = Tk.get(id); if (n && !n.title.trim() && !n.note.trim()) Tk.remove(id); else if (gt()) tasksSoon(300); };
   const build = () => {
     const ti = titleBox(t.title, '無題', v => up({ title: v })), no = h('textarea', { id: 'note', value: t.note, placeholder: '詳細を書く', 'aria-label': '詳細', oninput(e) { grow(e.target); up({ note: e.target.value }); } });
-    openPage({ id, name: 'タスク', refresh() { if ($('#page').contains(document.activeElement) && document.activeElement.matches('input,textarea')) return; const n = S.items.get(id); if (n.deleted) { cur.end = null; closePage(); } else { t = { ...n }; build(); } },
-      end() { const n = S.items.get(id); if (n && !n.deleted && !n.title.trim() && !n.note.trim()) S.remove(n); } },
-    [h('div.sheet', null, ti, prop('status', 'ステータス', opts(ST, 'status')), prop('cal', '期限', h('input', { type: 'date', value: t.due, onchange: e => up({ due: e.target.value }) })), prop('flag', '優先度', opts(PR, 'pri', true)),
-      prop('tag', 'タグ', h('input', { type: 'text', value: t.tags.join('、'), placeholder: '「、」で区切って入力', onchange: e => up({ tags: [...new Set(e.target.value.split(/[、,，]/).map(s => s.trim()).filter(Boolean))] }) })), h('div.area', null, no),
+    const sub = gt() ? T.kids(id) : [], up1 = t.parent && T.get(t.parent);
+    openPage({ id, task: true, name: 'タスク', end, refresh() { const n = Tk.get(id); if (!n) { cur.end = null; closePage(); toast('このタスクはGoogle側で削除されました'); return; } if (document.activeElement?.matches('#page input,#page textarea')) return; cur.end = null; t = { ...n }; build(); } },
+    [h('div.sheet', null, ti, prop('status', '完了', h('input', { type: 'checkbox', checked: t.status === 'done', onchange: e => up({ status: e.target.checked ? 'done' : 'todo', doneAt: e.target.checked ? Date.now() : 0 }) })), prop('cal', '期限', h('input', { type: 'date', value: t.due, onchange: e => up({ due: e.target.value }) })),
+      gt() ? prop('text', 'リスト', t0 ? h('span', null, listName(t.list)) : h('select', { id: 'list', onchange(e) { t.list = e.target.value; setPref('lastList', t.list); if (Tk.get(id)) T.move(id, t.list) || (e.target.disabled = true, toast('すでに登録されたため、リストは変更できません')); } }, T.getLists().map(l => h('option', { value: l.id, selected: l.id === t.list }, l.name)))) : null,
+      up1 ? prop('task', '親タスク', h('span', null, up1.title || '無題')) : null, sub.length ? prop('task', 'サブタスク', h('span', null, sub.map(k => (k.status === 'done' ? '✓ ' : '') + (k.title || '無題')).join('、'))) : null, h('div.area', null, no),
       G.linked() ? h('div.acts', null, h('button.btn', { onclick: () => openEvent(null, { day: t.due || today(), title: t.title, desc: t.note }) }, ic('cal', 's'), 'カレンダーに予定として登録')) : null)],
-    h('button.ib', { 'aria-label': '削除', onclick: () => del(t, 'タスク') }, ic('trash')));
+    h('button.ib', { 'aria-label': '削除', async onclick() {
+      const n = Tk.get(id), k = gt() ? T.kids(id).length : 0; if (k && !await ask(`サブタスク${k}件も一緒に削除しますか？`, '削除', true)) return;
+      cur.end = null; closePage(); if (n) { const undo = Tk.remove(id); toast('タスクを削除しました', '元に戻す', undo); }
+    } }, ic('trash')));
     grow(ti); grow(no); return ti;
   };
   const ti = build(); if (!t0) ti.focus();
@@ -314,12 +351,15 @@ function openEvent(e, init = {}) {
 function openSettings() {
   const sa = pref('syncAt', 0), on = G.linked();
   openPage({ name: '設定' }, [h('div.sheet', null, h('h1', null, '設定'),
-    h('div.set', null, h('h2', null, 'Google連携'), !G.configured ? h('p', null, 'クライアントIDが未設定です。README.md の手順で発行したIDを config.js に入れて公開すると、つなげるようになります。') : [
-      h('p', null, on ? `${cals.find(c => c.primary)?.id || 'Googleアカウント'} とつながっています。${G.active() ? '' : '接続の期限が切れているため、再接続が必要です。'}` : '予定の表示・追加・変更・削除と、タスクとメモの同期に使います。'),
+    h('div.set', null, h('h2', null, 'カレンダーとメモ'), !G.configured ? h('p', null, 'クライアントIDが未設定です。README.md の手順で発行したIDを config.js に入れて公開すると、つなげるようになります。') : [
+      h('p', null, on ? `${cals.find(c => c.primary)?.id || 'Googleアカウント'} とつながっています。${G.active() ? '' : '接続の期限が切れているため、再接続が必要です。'}` : '予定の表示・追加・変更・削除と、メモの同期に使います。'),
       on ? h('p', null, syncMsg || (sa ? `最終同期：${dayLabel(ymd(new Date(sa)))} ${hm(new Date(sa))}` : 'まだ同期していません')) : null,
-      on ? prop('sync', '自動再接続', h('input', { type: 'checkbox', checked: G.auto.get(), onchange: e => G.auto.set(e.target.checked) })) : null, on ? h('p', null, '接続は約1時間で切れます。オンにすると、起動時にGoogleの画面を一瞬経由してつなぎ直します。') : null,
-      h('div.acts', null, h('button.btn.pri', { async onclick() { await S.flush(); G.login(); } }, on ? '再接続' : 'Googleとつなぐ'), on ? h('button.btn', { async onclick() { if (!await ask('連携を解除しますか？\nタスクとメモはこの端末に残ります。', '解除', true)) return; await G.logout(); cals = []; evs.clear(); loadMonth.cals = false; closePage(); toast('連携を解除しました'); } }, '連携を解除') : null)]),
-    h('div.set', null, h('h2', null, 'バックアップ'), h('p', null, 'タスクとメモをファイルに書き出します。予定は含まれません。'), h('div.acts', null, h('button.btn', { onclick() { const u = URL.createObjectURL(new Blob([JSON.stringify({ v: 1, items: S.dump() })], { type: 'application/json' })), a = h('a', { href: u, download: `micnote-${today()}.json` }); a.click(); setTimeout(() => URL.revokeObjectURL(u), 1e4); } }, '書き出す'),
+      h('div.acts', null, h('button.btn.pri', { async onclick() { await S.flush(); G.login(); } }, on ? '再接続' : 'Googleとつなぐ'), on ? h('button.btn', { async onclick() { if (!await ask('カレンダーとメモの連携を解除しますか？\nメモはこの端末に残ります。', '解除', true)) return; await G.logout(); cals = []; evs.clear(); loadMonth.cals = false; closePage(); toast('連携を解除しました'); } }, '連携を解除') : null)]),
+    G.configured ? h('div.set', null, h('h2', null, 'タスク'), h('p', null, gt() ? `${G.account('tasks') || 'Googleアカウント'} のGoogleタスクとつながっています。${G.active('tasks') ? '' : '接続の期限が切れているため、再接続が必要です。'}` : 'Googleタスクと同期します。カレンダーとは別のアカウントを選べます。'),
+      gt() && (tMsg || T.pending()) ? h('p', null, tMsg || `未送信の変更：${T.pending()}件`) : null,
+      h('div.acts', null, h('button.btn.pri', { async onclick() { if (!gt()) return linkTasks(); await T.flush(); G.login('tasks'); } }, gt() ? '再接続' : 'Googleタスクとつなぐ'), gt() ? h('button.btn', { async onclick() { const n = T.pending(); if (!await ask(`Googleタスクの連携を解除しますか？\nタスクはGoogle側に残ります。${n ? `\n未送信の変更${n}件は失われます。` : ''}`, '解除', true)) return; await G.logout('tasks'); await T.clear(); tMsg = ''; closePage(); toast('連携を解除しました'); } }, '連携を解除') : null)) : null,
+    on || gt() ? h('div.set', null, h('h2', null, '自動再接続'), h('p', null, '接続は約1時間で切れます。オンにすると、起動時にGoogleの画面を一瞬経由してつなぎ直します。'), prop('sync', '自動', h('input', { type: 'checkbox', checked: G.auto.get(), onchange: e => G.auto.set(e.target.checked) }))) : null,
+    h('div.set', null, h('h2', null, 'バックアップ'), h('p', null, gt() ? 'メモをファイルに書き出します。タスクと予定はGoogle側に保存されています。' : 'タスクとメモをファイルに書き出します。予定は含まれません。'), h('div.acts', null, h('button.btn', { onclick() { const u = URL.createObjectURL(new Blob([JSON.stringify({ v: 1, items: S.dump() })], { type: 'application/json' })), a = h('a', { href: u, download: `micnote-${today()}.json` }); a.click(); setTimeout(() => URL.revokeObjectURL(u), 1e4); } }, '書き出す'),
       h('button.btn', { onclick() { const i = h('input', { type: 'file', accept: '.json,application/json' }); i.onchange = async () => { try { const n = (await S.mergeIn(JSON.parse(await i.files[0].text()).items)).size; toast(n ? `${n}件を読み込みました` : '新しい内容はありませんでした'); render(); syncSoon(); } catch { toast('MicNoteのバックアップファイルを選んでください'); } }; i.click(); } }, '読み込む'))),
     h('div.set', null, h('h2', null, 'ホーム画面に追加'), h('p', null, 'iPhone：Safariの共有ボタン →「ホーム画面に追加」'), h('p', null, 'Android：Chromeのメニュー →「ホーム画面に追加」')))]);
 }
@@ -329,16 +369,18 @@ const vv = window.visualViewport;
 if (vv) { const f = () => { const k = Math.max(0, innerHeight - vv.height - vv.offsetTop), o = k > 80 && vv.scale < 1.05; document.documentElement.style.setProperty('--kb', (o ? k : 0) + 'px'); document.body.classList.toggle('kbd', o); }; vv.addEventListener('resize', f); vv.addEventListener('scroll', f); }
 let lastDay = today(), lastPull = Date.now();
 document.addEventListener('visibilitychange', async () => {
-  if (document.hidden) { S.flush(); return; }
+  if (document.hidden) { S.flush(); T.flush(); return; }
   if (lastDay !== today()) { if (sel === lastDay) { sel = today(); month = sel.slice(0, 7); } lastDay = today(); }
-  await S.reload(); render(); if (Date.now() - lastPull > 6e4) { lastPull = Date.now(); doSync(); refreshCal(); }
+  await S.reload(); render(); if (Date.now() - lastPull > 6e4) { lastPull = Date.now(); refreshAll(); }
 });
-addEventListener('pagehide', () => S.flush());
-addEventListener('online', () => { doSync(); refreshCal(); });
-if (!V[tab]) tab = 'home';
+addEventListener('pagehide', () => { S.flush(); T.flush(); });
+addEventListener('online', refreshAll);
+if (!V[tab]) tab = 'home'; if (view !== 'done') view = 'list';
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 const back = G.configured ? G.finishLogin() : null;
-try { await S.openStore(); cals = await S.kvGet('cals') || []; }
+try { await S.openStore(); await T.open(); cals = await S.kvGet('cals') || []; }
 catch { document.body.prepend(h('p.note', null, 'この端末に保存できません。プライベートブラウズを解除して開き直してください')); throw new Error('storage unavailable'); }
-if (back === null && G.configured && G.linked() && !G.active() && G.auto.get() && navigator.onLine) G.login(true);
-else { if (back !== null) { toast(back || 'Googleとつながりました'); } draw(); doSync(); refreshCal(); }
+// 起動時の自動再接続と、片方が済んだあとのもう片方の再接続
+const rest = G.configured && navigator.onLine ? G.lapsed()[0] : null;
+if (rest && (back ? !back.err && back.who !== rest : G.auto.get())) G.login(rest, back ? back.silent : true);
+else { if (back) toast(back.err || (back.who === 'tasks' ? 'Googleタスクとつながりました' : 'Googleとつながりました')); draw(); refreshAll(); }

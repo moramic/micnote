@@ -49,7 +49,7 @@ function clean(o) {
   const b = { id: o.id, kind: o.kind, updated: o.updated };
   if (o.deleted) return { ...b, deleted: true };
   Object.assign(b, { title: str(o.title), created: Number(o.created) || o.updated });
-  if (o.kind === 'task') return { ...b, status: ['todo', 'doing', 'done'].includes(o.status) ? o.status : 'todo', due: /^\d{4}-\d\d-\d\d$/.test(o.due) ? o.due : '', pri: ['high', 'mid', 'low'].includes(o.pri) ? o.pri : '', tags: Array.isArray(o.tags) ? o.tags.filter(t => typeof t === 'string') : [], note: str(o.note), doneAt: Number(o.doneAt) || 0 };
+  if (o.kind === 'task') return { ...b, status: o.status === 'done' ? 'done' : 'todo', due: /^\d{4}-\d\d-\d\d$/.test(o.due) ? o.due : '', note: str(o.note), doneAt: Number(o.doneAt) || 0 };
   return { ...b, icon: str(o.icon) || 'page', pin: !!o.pin, blocks: (Array.isArray(o.blocks) ? o.blocks : []).filter(x => x && TYPES.includes(x.t)).map(x => ({ t: x.t, x: str(x.x), c: !!x.c })) };
 }
 // 取り込み。変わった id の集合を返す

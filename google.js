@@ -5,53 +5,69 @@ const ls = { get: k => localStorage.getItem('micnote.' + k), set: (k, v) => loca
 const SCOPES = ['https://www.googleapis.com/auth/calendar.events', 'https://www.googleapis.com/auth/calendar.calendarlist.readonly', 'https://www.googleapis.com/auth/drive.appdata'];
 const API = 'https://www.googleapis.com';
 export const configured = !!GOOGLE_CLIENT_ID;
-export const linked = () => ls.get('linked') === '1';
-export const active = () => linked() && Number(ls.get('exp')) > Date.now() + 30e3;
+// main = カレンダーとメモ / tasks = Googleタスク。別々のアカウントでつなげる
+const TASKS = 'https://www.googleapis.com/auth/tasks', EMAIL = 'https://www.googleapis.com/auth/userinfo.email';
+const key = (who, k) => (who === 'tasks' ? 't.' : '') + k;
+export const linked = (who = 'main') => ls.get(key(who, 'linked')) === '1';
+export const active = (who = 'main') => linked(who) && Number(ls.get(key(who, 'exp'))) > Date.now() + 30e3;
+export const lapsed = () => ['main', 'tasks'].filter(w => linked(w) && !active(w));
+export const account = who => ls.get(key(who, 'hint')) || '';
 export const auto = { get: () => ls.get('auto') === '1', set: v => ls.set('auto', v ? '1' : '0') };
 export const redirectUri = () => location.origin + location.pathname.replace(/index\.html$/, '');
 
-export function login(silent) {
-  const state = crypto.randomUUID(); ls.set('state', state);
-  const q = new URLSearchParams({ client_id: GOOGLE_CLIENT_ID, redirect_uri: redirectUri(), response_type: 'token', scope: SCOPES.join(' '), state });
-  if (ls.get('hint')) q.set('login_hint', ls.get('hint'));
-  if (silent) q.set('prompt', 'none'); else if (!linked()) q.set('prompt', 'select_account');
+export function login(who = 'main', silent = false) {
+  const state = crypto.randomUUID(); ls.set('state', state); ls.set('who', who); ls.set('silent', silent ? '1' : '0');
+  const q = new URLSearchParams({ client_id: GOOGLE_CLIENT_ID, redirect_uri: redirectUri(), response_type: 'token', scope: who === 'tasks' ? TASKS + ' ' + EMAIL : SCOPES.join(' '), state });
+  if (account(who)) q.set('login_hint', account(who));
+  if (silent) q.set('prompt', 'none'); else if (!linked(who)) q.set('prompt', 'select_account');
   location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + q);
 }
-// Google から戻ったとき。null = 戻りではない / '' = 成功 / それ以外 = 表示するメッセージ
+// Google から戻ったとき。null = 戻りではない / err が空 = 成功
 export function finishLogin() {
   const p = new URLSearchParams(location.hash.slice(1));
   if (!p.has('state')) return null;
   history.replaceState(null, '', location.pathname);
-  const good = p.get('state') === ls.get('state'); ls.del('state');
-  if (!good) return 'ログインを確認できませんでした。もう一度お試しください';
-  if (p.has('error')) return ['interaction_required', 'login_required', 'consent_required', 'account_selection_required'].includes(p.get('error')) ? '自動で再接続できませんでした。「再接続」を押してください' : 'Googleへの接続がキャンセルされました';
+  const good = p.get('state') === ls.get('state'), who = ls.get('who') === 'tasks' ? 'tasks' : 'main', silent = ls.get('silent') === '1'; ls.del('state');
+  const r = err => ({ who, silent, err });
+  if (!good) return r('ログインを確認できませんでした。もう一度お試しください');
+  if (p.has('error')) return r(['interaction_required', 'login_required', 'consent_required', 'account_selection_required'].includes(p.get('error')) ? '自動で再接続できませんでした。「再接続」を押してください' : 'Googleへの接続がキャンセルされました');
   const got = (p.get('scope') || '').split(' ');
-  if (!p.get('access_token') || !SCOPES.every(s => got.includes(s))) return '許可が足りません。Googleの画面ですべての項目にチェックを入れてください';
-  ls.set('token', p.get('access_token')); ls.set('exp', Date.now() + Number(p.get('expires_in')) * 1000); ls.set('linked', '1');
-  return '';
+  if (!p.get('access_token') || !(who === 'tasks' ? [TASKS] : SCOPES).every(s => got.includes(s))) return r('許可が足りません。Googleの画面ですべての項目にチェックを入れてください');
+  ls.set(key(who, 'token'), p.get('access_token')); ls.set(key(who, 'exp'), Date.now() + Number(p.get('expires_in')) * 1000); ls.set(key(who, 'linked'), '1');
+  if (who === 'tasks') ls.del('t.ok');
+  return r('');
 }
-export async function logout() {
-  for (const k of ['token', 'exp', 'linked', 'hint', 'auto']) ls.del(k);
-  await S.kvClear('ev:'); await S.kvClear('cals');
+export async function logout(who = 'main') {
+  for (const k of ['token', 'exp', 'linked', 'hint', 'ok']) ls.del(key(who, k));
+  if (who === 'main') { await S.kvClear('ev:'); await S.kvClear('cals'); }
+}
+// ログインし直したとき、前と別のアカウントなら true（控えを混ぜないため）
+export async function verifyTasks() {
+  if (ls.get('t.ok') === '1') return false;
+  const { email = '' } = await call('/oauth2/v3/userinfo', { who: 'tasks' }), old = account('tasks');
+  if (email) ls.set('t.hint', email); ls.set('t.ok', '1');
+  return !!(old && email && old !== email);
 }
 class GErr extends Error { constructor(code, m) { super(m); this.code = code; } }
-async function call(path, { method = 'GET', q, body, type } = {}) {
-  if (!active()) throw new GErr('auth', 'Googleに再接続してください');
+export async function call(path, { method = 'GET', q, body, type, who = 'main' } = {}) {
+  const base = path.startsWith('/tasks/') ? 'https://tasks.googleapis.com' : API;
+  if (!active(who)) throw new GErr('auth', 'Googleに再接続してください');
   let r;
   try {
-    r = await fetch(API + path + (q ? '?' + new URLSearchParams(q) : ''), { method, headers: { Authorization: 'Bearer ' + ls.get('token'), ...(body ? { 'Content-Type': type || 'application/json' } : {}) }, body: body && typeof body !== 'string' ? JSON.stringify(body) : body });
+    r = await fetch(base + path + (q ? '?' + new URLSearchParams(q) : ''), { method, headers: { Authorization: 'Bearer ' + ls.get(key(who, 'token')), ...(body ? { 'Content-Type': type || 'application/json' } : {}) }, body: body && typeof body !== 'string' ? JSON.stringify(body) : body });
   } catch { throw new GErr('net', '通信できませんでした。電波の状態を確認してください'); }
-  if (r.status === 401) { ls.set('exp', 0); throw new GErr('auth', 'Googleに再接続してください'); }
+  if (r.status === 401) { ls.set(key(who, 'exp'), 0); throw new GErr('auth', 'Googleに再接続してください'); }
   if (!r.ok) {
-    const reason = (await r.json().catch(() => null))?.error?.errors?.[0]?.reason;
-    if (reason === 'accessNotConfigured') throw new GErr('setup', 'Google CloudでCalendar APIとDrive APIを有効にしてください');
-    throw new GErr(r.status, r.status === 403 ? 'この操作は許可されていません' : r.status === 404 || r.status === 410 ? '予定が見つかりません。削除された可能性があります' : `Googleでエラーが発生しました (${r.status})`);
+    const er = (await r.json().catch(() => null))?.error, reason = er?.errors?.[0]?.reason || '';
+    if (reason === 'accessNotConfigured' || er?.details?.some?.(d => d?.reason === 'SERVICE_DISABLED')) throw new GErr('setup', who === 'tasks' ? 'Google CloudでGoogle Tasks APIを有効にしてください' : 'Google CloudでCalendar APIとDrive APIを有効にしてください');
+    if (r.status === 429 || /limit|quota/i.test(reason)) throw new GErr('busy', 'Googleが混み合っています。少し待ってからお試しください');
+    throw new GErr(r.status, r.status === 403 ? 'この操作は許可されていません' : r.status === 404 || r.status === 410 ? '見つかりません。Google側で削除された可能性があります' : `Googleでエラーが発生しました (${r.status})`);
   }
   return r.status === 204 ? null : r.json();
 }
-async function pages(path, q) {
+export async function pages(path, q, who) {
   const out = []; let pageToken;
-  do { const r = await call(path, { q: { ...q, ...(pageToken ? { pageToken } : {}) } }); out.push(...(r.items || [])); pageToken = r.nextPageToken; } while (pageToken);
+  do { const r = await call(path, { who, q: { ...q, ...(pageToken ? { pageToken } : {}) } }); out.push(...(r.items || [])); pageToken = r.nextPageToken; } while (pageToken);
   return out;
 }
 export async function calendars() {
