@@ -1,0 +1,58 @@
+##KUSTOMCLIP##
+{
+ "clip_version": 1,
+ "clip_cut": [],
+ "clip_modules": [
+  {
+   "internal_type": "TextModule",
+   "internal_title": "時刻",
+   "text_expression": "$df(HH:mm)$",
+   "text_size": 330,
+   "paint_color": "#FFF3F3EC",
+   "position_anchor": "CENTER",
+   "position_offset_x": -180,
+   "position_offset_y": -30
+  },
+  {
+   "internal_type": "TextModule",
+   "internal_title": "日付",
+   "text_expression": "$df(MM/dd)$",
+   "text_size": 96,
+   "paint_color": "#FFE4FF1A",
+   "position_anchor": "CENTER",
+   "position_offset_x": -350,
+   "position_offset_y": 165
+  },
+  {
+   "internal_type": "TextModule",
+   "internal_title": "曜日",
+   "text_expression": "$df(EEE)$",
+   "text_size": 84,
+   "paint_color": "#FFF3F3EC",
+   "position_anchor": "CENTER",
+   "position_offset_x": -100,
+   "position_offset_y": 165
+  },
+  {
+   "internal_type": "TextModule",
+   "internal_title": "気温",
+   "text_expression": "$wi(temp)$°",
+   "text_size": 190,
+   "paint_color": "#FFE4FF1A",
+   "position_anchor": "CENTER",
+   "position_offset_x": 390,
+   "position_offset_y": -10
+  },
+  {
+   "internal_type": "TextModule",
+   "internal_title": "天気",
+   "text_expression": "$wi(icon)$",
+   "text_size": 80,
+   "paint_color": "#FFF3F3EC",
+   "position_anchor": "CENTER",
+   "position_offset_x": 375,
+   "position_offset_y": 155
+  }
+ ]
+}
+##KUSTOMCLIP##
