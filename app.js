@@ -130,6 +130,7 @@ function tNote() {
 
 /* ---------- 画面 ---------- */
 const V = {
+  update: () => stale ? h('div.note', null, ic('sync'), h('span', null, '新しい版があります'), h('button.btn.pri', { onclick: () => applyUpdate() }, '更新')) : null,
   home() {
     const t = today(), d = new Date(), ev = evOn(t, t.slice(0, 7));
     const ts = Tk.all().filter(x => x.status !== 'done' && x.due && x.due <= t).sort(order), ms = memos().slice(0, 8);
@@ -269,7 +270,7 @@ function draw() {
   if (a?.id === 'q' && tab === 'memo') { $('#mlist').replaceChildren(...memoList()); return; }
   if (a?.id === 'fq' && tab === 'file') { $('#flist').replaceChildren(...fileList()); return; }
   const keep = ['lists', 'calchips', 'kinds'].map(i => [i, document.getElementById(i)?.scrollLeft]);
-  m.replaceChildren(...[V[tab]()].flat(9).filter(x => x != null && x !== false));
+  m.replaceChildren(...[V.update(), V[tab]()].flat(9).filter(x => x != null && x !== false));
   for (const [i, x] of keep) { const e = document.getElementById(i); if (e && x) e.scrollLeft = x; }
   $('#tabs').replaceChildren(...[['home', 'ホーム'], ['task', 'タスク'], ['cal', 'カレンダー'], ['memo', 'メモ'], ['file', 'ファイル'], ['+']].map(([k, n]) => k === '+' ? h('button.add', { 'aria-label': '新しく作る', onclick: addMenu }, h('span', null, ic('plus'))) : h('button', { 'aria-current': tab === k ? 'page' : null, onclick: () => go(k) }, ic(k === 'file' ? 'folder' : k), n)));
 }
@@ -474,7 +475,7 @@ function openEvent(e, init = {}) {
 
 /* ---------- 設定 ---------- */
 function openSettings() {
-  const sa = pref('syncAt', 0), on = G.linked();
+  const ver = h('p.muted'), sa = pref('syncAt', 0), on = G.linked();
   openPage({ name: '設定' }, [h('div.sheet', null, h('h1', null, '設定'),
     h('div.set', null, h('h2', null, 'カレンダーとメモ'), !G.configured ? h('p', null, 'クライアントIDが未設定です。README.md の手順で発行したIDを config.js に入れて公開すると、つなげるようになります。') : [
       h('p', null, on ? `${cals.find(c => c.primary)?.id || 'Googleアカウント'} とつながっています。${G.active() ? '' : '接続の期限が切れているため、再接続が必要です。'}` : '予定の表示・追加・変更・削除と、メモの同期に使います。'),
@@ -486,7 +487,8 @@ function openSettings() {
     on || gt() ? h('div.set', null, h('h2', null, '自動再接続'), h('p', null, '接続は約1時間で切れます。オンにすると、起動時にGoogleの画面を一瞬経由してつなぎ直します。'), prop('sync', '自動', h('input', { type: 'checkbox', checked: G.auto.get(), onchange: e => G.auto.set(e.target.checked) }))) : null,
     h('div.set', null, h('h2', null, 'バックアップ'), h('p', null, gt() ? 'メモをファイルに書き出します。タスクと予定はGoogle側に保存されています。' : 'タスクとメモをファイルに書き出します。予定は含まれません。'), h('div.acts', null, h('button.btn', { onclick() { const u = URL.createObjectURL(new Blob([JSON.stringify({ v: 1, items: S.dump() })], { type: 'application/json' })), a = h('a', { href: u, download: `agent-${today()}.json` }); a.click(); setTimeout(() => URL.revokeObjectURL(u), 1e4); } }, '書き出す'),
       h('button.btn', { onclick: () => pick(false, async ([f]) => { try { const n = (await S.mergeIn(JSON.parse(await f.text()).items)).size; toast(n ? `${n}件を読み込みました` : '新しい内容はありませんでした'); render(); syncSoon(); } catch { toast('Agentのバックアップファイルを選んでください'); } }, '.json,application/json') }, '読み込む'))),
-    h('div.set', null, h('h2', null, 'ホーム画面に追加'), h('p', null, 'iPhone：Safariの共有ボタン →「ホーム画面に追加」'), h('p', null, 'Android：Chromeのメニュー →「ホーム画面に追加」')))]);
+    h('div.set', null, h('h2', null, 'ホーム画面に追加'), h('p', null, 'iPhone：Safariの共有ボタン →「ホーム画面に追加」'), h('p', null, 'Android：Chromeのメニュー →「ホーム画面に追加」')), ver)]);
+  if ('caches' in window) caches.keys().then(k => { const n = k.map(x => +/^micnote-(\d+)$/.exec(x)?.[1]).filter(Boolean); if (n.length) ver.textContent = 'バージョン ' + Math.max(...n); });
 }
 
 /* ---------- 起動 ---------- */
@@ -496,12 +498,18 @@ let lastDay = today(), lastPull = Date.now();
 document.addEventListener('visibilitychange', async () => {
   if (document.hidden) { S.flush(); T.flush(); return; }
   if (lastDay !== today()) { if (sel === lastDay) { sel = today(); month = sel.slice(0, 7); } lastDay = today(); }
-  await S.reload(); render(); if (Date.now() - lastPull > 6e4) { lastPull = Date.now(); refreshAll(); }
+  await S.reload(); render(); if (Date.now() - lastPull > 6e4) { lastPull = Date.now(); refreshAll(); checkUpdate(); }
 });
 addEventListener('pagehide', () => { S.flush(); T.flush(); });
 addEventListener('online', refreshAll);
-if (!V[tab]) tab = 'home'; if (view !== 'done') view = 'list';
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if (!V[tab] || tab === 'update') tab = 'home'; if (view !== 'done') view = 'list';
+let checkUpdate = () => {}, stale = false;
+if ('serviceWorker' in navigator) {
+  const sw = navigator.serviceWorker, had = !!sw.controller;
+  sw.addEventListener('controllerchange', () => { if (had) { stale = true; render(); } });
+  sw.register('sw.js').then(r => { checkUpdate = () => r.update().catch(() => {}); }, () => {});
+}
+const applyUpdate = async () => { await S.flush(); await T.flush(); location.reload(); };
 const back = G.configured ? G.finishLogin() : null;
 try { await S.openStore(); await T.open(); await F.open(); cals = await S.kvGet('cals') || []; }
 catch { document.body.prepend(h('p.note', null, 'この端末に保存できません。プライベートブラウズを解除して開き直してください')); throw new Error('storage unavailable'); }
