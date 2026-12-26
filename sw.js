@@ -1,9 +1,9 @@
 // VERSION と FILES は release.mjs が書き換える。手で直さない
-const VERSION = 'micnote-7', VENDOR = 'micnote-vendor-pdfjs-4.10.38', INBOX = 'micnote-inbox';
+const VERSION = 'micnote-8', VENDOR = 'micnote-vendor-pdfjs-4.10.38', INBOX = 'micnote-inbox';
 const FILES = {
   'index.html': '71fb2f56b5db4009eb71c862c41c131ec20f87edb876a3614cd1757b2bd3422e',
   'style.css': '279c828f0e2e43f77de926ba749ded23ccdddae6002751c65a7243ef91d129ec',
-  'manifest.webmanifest': 'd704c6069c33d44d70347c0c350efb5c3caf600ebaf65f63b6855708b106eb5c',
+  'manifest.webmanifest': 'a628009cde7a46ff9bb87ca45b54badd1448cc43de2fa40a46902ad9379de16f',
   'app.js': 'ada2126af876321b6ae56133ddeff723b098079bb40872b6150114c09ea05a34',
   'config.js': 'fd8d405c6b976c5492d7dd5c8aef816ef3483c7e84eb260bca247b7dbf87f249',
   'files.js': '948cfa87e7f8c664bd0741b3907eaad03512a2a465c5709c1a210990db0e594f',
