@@ -1,6 +1,6 @@
 # STAY LOUD — Galaxy Z Fold8（標準）用ホーム画面テーマ
 
-黒×蛍光イエローの、ゼンレスゾーンゼロ風の着せ替え一式です。絵柄はすべてオリジナルで、公式の素材やロゴは使っていません。
+積み上げたブラウン管テレビと厚みのあるボタンで作った、ゼンレスゾーンゼロ風（黒×蛍光イエロー）の着せ替え一式です。絵柄はすべてオリジナルで、公式の素材やロゴは使っていません。
 
 完成イメージ：`preview/`
 
@@ -38,23 +38,23 @@
 1. 「＋」→ 画像で `widget/widget-frame.png` を追加し、幅をウィジェットいっぱいにする
 2. `widget/clipboard.txt` の中身をすべてコピーし、KWGTの編集画面で貼り付ける。5つの文字が入る
 3. 貼り付けられないときは、「＋」→ テキストを5つ追加し、下の表のとおりに入力する
-4. 文字のフォントに `widget/BarlowCondensed-BlackItalic.ttf` を選ぶ
+4. 文字のフォントに `widget/DelaGothicOne-subset.ttf` を選ぶ
 
 | 内容 | 数式 | サイズ | 横 | 縦 | 色 |
 |---|---|---|---|---|---|
-| 時刻 | `$df(HH:mm)$` | 330 | -180 | -30 | `#F3F3EC` |
-| 日付 | `$df(MM/dd)$` | 96 | -350 | 165 | `#E4FF1A` |
-| 曜日 | `$df(EEE)$` | 84 | -100 | 165 | `#F3F3EC` |
-| 気温 | `$wi(temp)$°` | 190 | 390 | -10 | `#E4FF1A` |
-| 天気 | `$wi(icon)$` | 80 | 375 | 155 | `#F3F3EC` |
+| 時刻 | `$df(HH:mm)$` | 190 | -160 | -22 | `#0E0E10` |
+| 日付 | `$df(MM/dd)$` | 76 | -270 | 163 | `#0E0E10` |
+| 曜日 | `$df(EEE)$` | 70 | 20 | 163 | `#E6FF2A` |
+| 気温 | `$wi(temp)$°` | 104 | 412 | -95 | `#FFFFFF` |
+| 天気 | `$wi(icon)$` | 42 | 412 | 12 | `#E6FF2A` |
 
 数値は枠の幅を1200としたときの、中央からの距離です。ずれる場合は `widget/widget-sample.png` を見ながら同じ割合で調整してください。天気にはKWGTの位置情報の許可が必要です。
 
 ## 作り直す
 
-- `node src/build.js`：画像一式（Playwrightが必要）
+- `node src/build.js`：画像一式（Playwrightが必要。`LABEL_FONT` に日本語フォントを渡すと、完成イメージのアプリ名に使う）
 - `KS_PASS=… node src/pack.js <作業フォルダ> <keystore>`：APKとKWGTデータ（aapt・zipalign・apksignerが必要）
 
 署名鍵はリポジトリに含めていません。別の鍵で作り直したAPKを入れるときは、先に古いほうをアンインストールします。
 
-フォント：Barlow Condensed（SIL Open Font License、`widget/FONT-LICENSE.txt`）
+フォント：Dela Gothic One（必要な文字だけに絞ったもの。SIL Open Font License、`widget/FONT-LICENSE.txt`）
