@@ -2,9 +2,12 @@ import { $, h, ic, doodle, MEMO_ICONS, ymd, hm, parse, addD, today, WD, dayLabel
 import * as S from './store.js';
 import * as G from './google.js';
 import * as T from './tasks.js';
+import * as F from './files.js';
+import { show } from './viewer.js';
 
 const pref = (k, d) => { try { return JSON.parse(localStorage.getItem('micnote.' + k)) ?? d; } catch { return d; } };
 const setPref = (k, v) => localStorage.setItem('micnote.' + k, JSON.stringify(v));
+let kindF = '', fq = '';
 let tab = pref('tab', 'home'), view = pref('view', 'list'), listF = '', q = '';
 let sel = today(), month = sel.slice(0, 7), cals = [], hidden = new Set(pref('hidden', []));
 const evs = new Map(); let calMsg = '', loading = 0, syncing = false, syncMsg = '', tSync = false, tMsg = '';
@@ -172,6 +175,45 @@ const V = {
     return [h('h1', null, 'メモ'), h('label.srch', null, ic('search', 's'), h('input', { id: 'q', type: 'search', placeholder: 'メモを検索', 'aria-label': 'メモを検索', value: q, oninput(e) { q = e.target.value; box.replaceChildren(...memoList()); } })), box];
   },
 };
+V.file = () => {
+  const box = h('div', { id: 'flist' }, fileList()), ks = Object.keys(F.KINDS).filter(k => F.list.some(f => F.kind(f) === k));
+  if (kindF && !ks.includes(kindF)) kindF = '';
+  const chip = (k, n) => h('button', { 'aria-pressed': String(kindF === k), onclick() { kindF = k; render(); } }, n);
+  return [h('h1', null, 'ファイル'), h('div.acts.two', null, h('button.btn', { onclick: () => pick(false, f => openFile(f[0])) }, ic('folder', 's'), '開いて見る'), h('button.btn.pri', { onclick: () => pick(true, keep) }, ic('plus', 's'), '一覧に追加')),
+    F.list.length ? [h('label.srch', null, ic('search', 's'), h('input', { id: 'fq', type: 'search', placeholder: 'ファイル名で検索', 'aria-label': 'ファイル名で検索', value: fq, oninput(e) { fq = e.target.value; box.replaceChildren(...fileList()); } })), ks.length > 1 ? h('div.chips', { id: 'kinds' }, chip('', 'すべて'), ks.map(k => chip(k, F.KINDS[k][0]))) : null] : null, box];
+};
+function fileList() {
+  if (!F.list.length) return [h('div.empty', null, doodle(), h('b', null, 'よく見るファイルを残せます'), '端末のファイルを選ぶか、マイファイルの「共有」からMicNoteを選んでください')];
+  const k = fq.trim().toLowerCase(), l = F.list.filter(f => (!kindF || F.kind(f) === kindF) && f.name.toLowerCase().includes(k)).sort((a, b) => b.opened - a.opened);
+  return [...l.map(f => h('button.item', { onclick: async () => { try { openFile(await F.get(f), f); } catch (e) { toast(e.message || 'ファイルを開けませんでした'); } } }, h('span.cb', null, ic(F.KINDS[F.kind(f)][1])), h('span.body', null, h('span.ttl', null, f.name), h('span.meta', null, `${F.size(f.size)}　${dayLabel(ymd(new Date(f.added)))}に追加`)))),
+    h('p.muted', null, l.length ? `この端末に${F.list.length}件（${F.size(F.list.reduce((a, f) => a + f.size, 0))}）を保存しています` : '一致するファイルはありません')];
+}
+function pick(multiple, fn, accept) {
+  document.getElementById('picker')?.remove();
+  const i = h('input', { type: 'file', id: 'picker', hidden: true, multiple, accept });
+  i.onchange = () => { const fs = [...i.files]; i.remove(); if (fs.length) fn(fs); };
+  document.body.append(i); i.click();
+}
+async function keep(fs) {
+  let n = 0, err = ''; if (fs.length > 1 || fs[0].size > 2e7) toast('保存しています…');
+  for (const f of fs) try { await F.add(f); n++; } catch (e) { err = e.message; }
+  toast(err ? (n ? `${n}件を残しました。` : '') + err : `${n}件を一覧に残しました`); render(); return n;
+}
+async function openFile(f, meta) {
+  const el = h('div.view'), me = { name: 'ファイル', end() { me.gone = true; me.stop?.(); } };
+  const out = async () => {
+    try { if (navigator.canShare?.({ files: [f] })) return await navigator.share({ files: [f] }); } catch (e) { if (e.name === 'AbortError') return; }
+    const u = URL.createObjectURL(f); h('a', { href: u, download: f.name }).click(); setTimeout(() => URL.revokeObjectURL(u), 6e4); toast('ダウンロードしました。通知から開けます');
+  };
+  const kb = meta ? null : h('button.btn.pri', { async onclick() { kb.disabled = true; if (await keep([f])) kb.remove(); else kb.disabled = false; } }, ic('plus', 's'), '一覧に残す');
+  openPage(me, [h('div.sheet.wide', null, h('h2.fname', null, f.name), h('p.muted', null, `${F.KINDS[F.kind(f)][0]}　${F.size(f.size)}`), h('div.acts', null, kb, h('button.btn', { onclick: out }, ic('link', 's'), 'ほかのアプリで開く')), el)],
+    meta ? h('button.ib', { 'aria-label': '一覧から削除', async onclick() { if (!await ask(`「${f.name}」を一覧から削除しますか？\n元のファイルは消えません。`, '削除', true)) return; await F.remove(meta); closePage(); toast('一覧から削除しました'); } }, ic('trash')) : null);
+  const stop = await show(f, el); if (me.gone) stop(); else me.stop = stop;
+}
+async function takeShared() {
+  const fs = await F.inbox(); if (!fs.length) return toast('共有されたファイルを受け取れませんでした');
+  go('file'); if (fs.length === 1) openFile(fs[0]); else if (await ask(`共有された${fs.length}件のファイルを一覧に残しますか？`, '残す')) keep(fs);
+}
 function memoList() {
   const k = q.trim().toLowerCase(), all = memos(), l = k ? all.filter(m => (m.title + ' ' + memoText(m)).toLowerCase().includes(k)) : all;
   if (!all.length) return [empty('メモはまだありません', '見出しやチェックリストも使えます', 'メモを書く', () => openMemo())];
@@ -185,12 +227,13 @@ function render() { raf ||= requestAnimationFrame(() => { raf = 0; draw(); }); }
 function draw() {
   const m = $('#main'), a = document.activeElement;
   if (a?.id === 'q' && tab === 'memo') { $('#mlist').replaceChildren(...memoList()); return; }
-  const keep = ['lists', 'calchips'].map(i => [i, document.getElementById(i)?.scrollLeft]);
+  if (a?.id === 'fq' && tab === 'file') { $('#flist').replaceChildren(...fileList()); return; }
+  const keep = ['lists', 'calchips', 'kinds'].map(i => [i, document.getElementById(i)?.scrollLeft]);
   m.replaceChildren(...[V[tab]()].flat(9).filter(x => x != null && x !== false));
   for (const [i, x] of keep) { const e = document.getElementById(i); if (e && x) e.scrollLeft = x; }
-  $('#tabs').replaceChildren(...[['home', 'ホーム'], ['task', 'タスク'], ['+'], ['cal', 'カレンダー'], ['memo', 'メモ']].map(([k, n]) => k === '+' ? h('button.add', { 'aria-label': '新しく作る', onclick: addMenu }, h('span', null, ic('plus'))) : h('button', { 'aria-current': tab === k ? 'page' : null, onclick: () => go(k) }, ic(k), n)));
+  $('#tabs').replaceChildren(...[['home', 'ホーム'], ['task', 'タスク'], ['+'], ['cal', 'カレンダー'], ['memo', 'メモ'], ['file', 'ファイル']].map(([k, n]) => k === '+' ? h('button.add', { 'aria-label': '新しく作る', onclick: addMenu }, h('span', null, ic('plus'))) : h('button', { 'aria-current': tab === k ? 'page' : null, onclick: () => go(k) }, ic(k === 'file' ? 'folder' : k), n)));
 }
-function go(k) { setPref('tab', tab = k); q = ''; document.activeElement?.blur(); draw(); scrollTo(0, 0); if (k === 'cal' && G.active() && !evs.has(month)) loadMonth(month); }
+function go(k) { setPref('tab', tab = k); q = fq = ''; document.activeElement?.blur(); draw(); scrollTo(0, 0); if (k === 'cal' && G.active() && !evs.has(month)) loadMonth(month); }
 function addMenu() {
   const d = $('#dlg'), pick = f => () => { d.onclose = null; d.close(); f(); };
   d.replaceChildren(h('button.menu', { onclick: pick(() => openTask(null, tab === 'cal' ? { due: sel } : {})) }, ic('task'), 'タスク'), h('button.menu', { onclick: pick(() => G.linked() ? openEvent(null, { day: tab === 'cal' ? sel : today() }) : G.configured ? G.login() : openSettings()) }, ic('cal'), G.linked() ? '予定' : '予定（Googleカレンダーをつなぐ）'), h('button.menu', { onclick: pick(() => openMemo()) }, ic('memo'), 'メモ'));
@@ -360,7 +403,7 @@ function openSettings() {
       h('div.acts', null, h('button.btn.pri', { async onclick() { if (!gt()) return linkTasks(); await T.flush(); G.login('tasks'); } }, gt() ? '再接続' : 'Googleタスクとつなぐ'), gt() ? h('button.btn', { async onclick() { const n = T.pending(); if (!await ask(`Googleタスクの連携を解除しますか？\nタスクはGoogle側に残ります。${n ? `\n未送信の変更${n}件は失われます。` : ''}`, '解除', true)) return; await G.logout('tasks'); await T.clear(); tMsg = ''; closePage(); toast('連携を解除しました'); } }, '連携を解除') : null)) : null,
     on || gt() ? h('div.set', null, h('h2', null, '自動再接続'), h('p', null, '接続は約1時間で切れます。オンにすると、起動時にGoogleの画面を一瞬経由してつなぎ直します。'), prop('sync', '自動', h('input', { type: 'checkbox', checked: G.auto.get(), onchange: e => G.auto.set(e.target.checked) }))) : null,
     h('div.set', null, h('h2', null, 'バックアップ'), h('p', null, gt() ? 'メモをファイルに書き出します。タスクと予定はGoogle側に保存されています。' : 'タスクとメモをファイルに書き出します。予定は含まれません。'), h('div.acts', null, h('button.btn', { onclick() { const u = URL.createObjectURL(new Blob([JSON.stringify({ v: 1, items: S.dump() })], { type: 'application/json' })), a = h('a', { href: u, download: `micnote-${today()}.json` }); a.click(); setTimeout(() => URL.revokeObjectURL(u), 1e4); } }, '書き出す'),
-      h('button.btn', { onclick() { const i = h('input', { type: 'file', accept: '.json,application/json' }); i.onchange = async () => { try { const n = (await S.mergeIn(JSON.parse(await i.files[0].text()).items)).size; toast(n ? `${n}件を読み込みました` : '新しい内容はありませんでした'); render(); syncSoon(); } catch { toast('MicNoteのバックアップファイルを選んでください'); } }; i.click(); } }, '読み込む'))),
+      h('button.btn', { onclick: () => pick(false, async ([f]) => { try { const n = (await S.mergeIn(JSON.parse(await f.text()).items)).size; toast(n ? `${n}件を読み込みました` : '新しい内容はありませんでした'); render(); syncSoon(); } catch { toast('MicNoteのバックアップファイルを選んでください'); } }, '.json,application/json') }, '読み込む'))),
     h('div.set', null, h('h2', null, 'ホーム画面に追加'), h('p', null, 'iPhone：Safariの共有ボタン →「ホーム画面に追加」'), h('p', null, 'Android：Chromeのメニュー →「ホーム画面に追加」')))]);
 }
 
@@ -378,9 +421,11 @@ addEventListener('online', refreshAll);
 if (!V[tab]) tab = 'home'; if (view !== 'done') view = 'list';
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 const back = G.configured ? G.finishLogin() : null;
-try { await S.openStore(); await T.open(); cals = await S.kvGet('cals') || []; }
+try { await S.openStore(); await T.open(); await F.open(); cals = await S.kvGet('cals') || []; }
 catch { document.body.prepend(h('p.note', null, 'この端末に保存できません。プライベートブラウズを解除して開き直してください')); throw new Error('storage unavailable'); }
 // 起動時の自動再接続と、片方が済んだあとのもう片方の再接続
-const rest = G.configured && navigator.onLine ? G.lapsed()[0] : null;
+const shared = new URLSearchParams(location.search).has('shared');
+if (shared) history.replaceState(null, '', location.pathname);
+const rest = !shared && G.configured && navigator.onLine ? G.lapsed()[0] : null;
 if (rest && (back ? !back.err && back.who !== rest : G.auto.get())) G.login(rest, back ? back.silent : true);
-else { if (back) toast(back.err || (back.who === 'tasks' ? 'Googleタスクとつながりました' : 'Googleとつながりました')); draw(); refreshAll(); }
+else { if (back) toast(back.err || (back.who === 'tasks' ? 'Googleタスクとつながりました' : 'Googleとつながりました')); draw(); refreshAll(); if (shared) takeShared(); }
