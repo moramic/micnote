@@ -86,7 +86,7 @@ async function syncTasks() {
 T.onChange(t => { if (t === 'error') toast('端末に保存できませんでした。空き容量を確認してください'); else { tasksSoon(); render(); } });
 async function linkTasks() {
   const n = S.live('task').length;
-  if (n && !await ask(`Googleタスクの内容に揃えるため、MicNoteに今あるタスク${n}件は、接続後に削除されます。`, 'つなぐ')) return;
+  if (n && !await ask(`Googleタスクの内容に揃えるため、Agentに今あるタスク${n}件は、接続後に削除されます。`, 'つなぐ')) return;
   await S.flush(); G.login('tasks');
 }
 const refreshAll = () => { doSync(); refreshCal(); syncTasks(); };
@@ -133,7 +133,7 @@ const V = {
   home() {
     const t = today(), d = new Date(), ev = evOn(t, t.slice(0, 7));
     const ts = Tk.all().filter(x => x.status !== 'done' && x.due && x.due <= t).sort(order), ms = memos().slice(0, 8);
-    return [h('div.top', null, h('img', { src: 'icons/icon.svg', alt: '' }), 'MicNote', h('span.sp'),
+    return [h('div.top', null, h('img', { src: 'icons/icon.svg', alt: '' }), 'Agent', h('span.sp'),
       G.active() || G.active('tasks') ? h('button.ib' + (syncing || loading || tSync ? '.spin' : ''), { 'aria-label': '今すぐ更新', onclick: refreshAll }, ic('sync')) : null,
       h('button.ib', { 'aria-label': '設定', onclick: openSettings }, ic('gear'))),
     h('h1', null, h('small', null, `${d.getFullYear()}年`), `${d.getMonth() + 1}月${d.getDate()}日 ${WD[d.getDay()]}曜日`),
@@ -191,7 +191,7 @@ V.file = () => {
 };
 // 検索・絞り込み中は下の階層も含めて探し、場所を添える
 function fileList() {
-  if (!F.list.length && !F.dirs.length) return [h('div.empty', null, doodle(), h('b', null, 'よく見るファイルを残せます'), '端末のファイルを選ぶか、マイファイルの「共有」からMicNoteを選んでください')];
+  if (!F.list.length && !F.dirs.length) return [h('div.empty', null, doodle(), h('b', null, 'よく見るファイルを残せます'), '端末のファイルを選ぶか、マイファイルの「共有」からAgentを選んでください')];
   const k = fq.trim().toLowerCase(), wide = !!(k || kindF), hit = m => m.name.toLowerCase().includes(k), ids = new Set(F.under(dir));
   const ds = wide ? (kindF ? [] : F.dirs.filter(d => d.id !== dir && ids.has(d.id) && hit(d))) : F.subs(dir);
   const fs = (wide ? F.inside(dir).filter(f => (!kindF || F.kind(f) === kindF) && hit(f)) : F.list.filter(f => f.dir === dir)).sort((a, b) => b.opened - a.opened);
@@ -271,7 +271,7 @@ function draw() {
   const keep = ['lists', 'calchips', 'kinds'].map(i => [i, document.getElementById(i)?.scrollLeft]);
   m.replaceChildren(...[V[tab]()].flat(9).filter(x => x != null && x !== false));
   for (const [i, x] of keep) { const e = document.getElementById(i); if (e && x) e.scrollLeft = x; }
-  $('#tabs').replaceChildren(...[['home', 'ホーム'], ['task', 'タスク'], ['+'], ['cal', 'カレンダー'], ['memo', 'メモ'], ['file', 'ファイル']].map(([k, n]) => k === '+' ? h('button.add', { 'aria-label': '新しく作る', onclick: addMenu }, h('span', null, ic('plus'))) : h('button', { 'aria-current': tab === k ? 'page' : null, onclick: () => go(k) }, ic(k === 'file' ? 'folder' : k), n)));
+  $('#tabs').replaceChildren(...[['home', 'ホーム'], ['task', 'タスク'], ['cal', 'カレンダー'], ['memo', 'メモ'], ['file', 'ファイル'], ['+']].map(([k, n]) => k === '+' ? h('button.add', { 'aria-label': '新しく作る', onclick: addMenu }, h('span', null, ic('plus'))) : h('button', { 'aria-current': tab === k ? 'page' : null, onclick: () => go(k) }, ic(k === 'file' ? 'folder' : k), n)));
 }
 function go(k) { const up = F.path(dir).length; dir = ''; picked = null; kindF = ''; if (up) history.go(-up); setPref('tab', tab = k); q = fq = ''; document.activeElement?.blur(); draw(); scrollTo(0, 0); if (k === 'cal' && G.active() && !evs.has(month)) loadMonth(month); }
 function addMenu() {
@@ -463,7 +463,7 @@ function openEvent(e, init = {}) {
     saving = true; try { await G.delEvent(e); done('予定を削除しました'); } catch (r) { saving = false; toast(r.message); }
   } }, ic('trash')) : null;
   openPage(me, [h('div.sheet', null, ti,
-    ro ? h('div.note', null, h('span', null, 'この予定はMicNoteでは変更できません')) : e?.rec ? h('div.note', null, h('span', null, '繰り返しの予定です。変更と削除はこの回だけに反映されます')) : null,
+    ro ? h('div.note', null, h('span', null, 'この予定はAgentでは変更できません')) : e?.rec ? h('div.note', null, h('span', null, '繰り返しの予定です。変更と削除はこの回だけに反映されます')) : null,
     prop('clock', '終日', h('input', { type: 'checkbox', checked: f.all, disabled: ro, onchange(v) { f.all = v.target.checked; at(); } })),
     h('div.prop', null, h('span.lb', null, ic('cal', 's'), '開始'), Object.assign(d1, { ariaLabel: '開始日' }), Object.assign(t1, { ariaLabel: '開始時刻' })), h('div.prop', null, h('span.lb', null, ic('cal', 's'), '終了'), Object.assign(d2, { ariaLabel: '終了日' }), Object.assign(t2, { ariaLabel: '終了時刻' })),
     prop('tag', 'カレンダー', e ? h('span', null, cal?.name || '') : h('select', { onchange: v => f.cal = v.target.value }, wc.map(c => h('option', { value: c.id, selected: c.id === f.cal }, c.name)))),
@@ -484,8 +484,8 @@ function openSettings() {
       gt() && (tMsg || T.pending()) ? h('p', null, tMsg || `未送信の変更：${T.pending()}件`) : null,
       h('div.acts', null, h('button.btn.pri', { async onclick() { if (!gt()) return linkTasks(); await T.flush(); G.login('tasks'); } }, gt() ? '再接続' : 'Googleタスクとつなぐ'), gt() ? h('button.btn', { async onclick() { const n = T.pending(); if (!await ask(`Googleタスクの連携を解除しますか？\nタスクはGoogle側に残ります。${n ? `\n未送信の変更${n}件は失われます。` : ''}`, '解除', true)) return; await G.logout('tasks'); await T.clear(); tMsg = ''; closePage(); toast('連携を解除しました'); } }, '連携を解除') : null)) : null,
     on || gt() ? h('div.set', null, h('h2', null, '自動再接続'), h('p', null, '接続は約1時間で切れます。オンにすると、起動時にGoogleの画面を一瞬経由してつなぎ直します。'), prop('sync', '自動', h('input', { type: 'checkbox', checked: G.auto.get(), onchange: e => G.auto.set(e.target.checked) }))) : null,
-    h('div.set', null, h('h2', null, 'バックアップ'), h('p', null, gt() ? 'メモをファイルに書き出します。タスクと予定はGoogle側に保存されています。' : 'タスクとメモをファイルに書き出します。予定は含まれません。'), h('div.acts', null, h('button.btn', { onclick() { const u = URL.createObjectURL(new Blob([JSON.stringify({ v: 1, items: S.dump() })], { type: 'application/json' })), a = h('a', { href: u, download: `micnote-${today()}.json` }); a.click(); setTimeout(() => URL.revokeObjectURL(u), 1e4); } }, '書き出す'),
-      h('button.btn', { onclick: () => pick(false, async ([f]) => { try { const n = (await S.mergeIn(JSON.parse(await f.text()).items)).size; toast(n ? `${n}件を読み込みました` : '新しい内容はありませんでした'); render(); syncSoon(); } catch { toast('MicNoteのバックアップファイルを選んでください'); } }, '.json,application/json') }, '読み込む'))),
+    h('div.set', null, h('h2', null, 'バックアップ'), h('p', null, gt() ? 'メモをファイルに書き出します。タスクと予定はGoogle側に保存されています。' : 'タスクとメモをファイルに書き出します。予定は含まれません。'), h('div.acts', null, h('button.btn', { onclick() { const u = URL.createObjectURL(new Blob([JSON.stringify({ v: 1, items: S.dump() })], { type: 'application/json' })), a = h('a', { href: u, download: `agent-${today()}.json` }); a.click(); setTimeout(() => URL.revokeObjectURL(u), 1e4); } }, '書き出す'),
+      h('button.btn', { onclick: () => pick(false, async ([f]) => { try { const n = (await S.mergeIn(JSON.parse(await f.text()).items)).size; toast(n ? `${n}件を読み込みました` : '新しい内容はありませんでした'); render(); syncSoon(); } catch { toast('Agentのバックアップファイルを選んでください'); } }, '.json,application/json') }, '読み込む'))),
     h('div.set', null, h('h2', null, 'ホーム画面に追加'), h('p', null, 'iPhone：Safariの共有ボタン →「ホーム画面に追加」'), h('p', null, 'Android：Chromeのメニュー →「ホーム画面に追加」')))]);
 }
 

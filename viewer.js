@@ -16,9 +16,9 @@ export async function show(file, el) {
     } else if (k === 'pdf') await pdf();
     else if (k === 'office') {
       const box = h('div.office'), m = await import('./office.js');
-      if (!await m.render(file, ext(file.name), box, urls)) return no('古い形式（doc・xls・ppt）はMicNoteでは表示できません。「ほかのアプリで開く」をお使いください');
+      if (!await m.render(file, ext(file.name), box, urls)) return no('古い形式（doc・xls・ppt）はAgentでは表示できません。「ほかのアプリで開く」をお使いください');
       if (!dead) el.replaceChildren(h('p.muted', null, '簡易表示です。レイアウトや図形、グラフは元のファイルと異なります'), box);
-    } else no('この形式はMicNoteでは表示できません。「ほかのアプリで開く」をお使いください');
+    } else no('この形式はAgentでは表示できません。「ほかのアプリで開く」をお使いください');
   })().catch(e => { if (!dead) no(e?.message === 'pw' ? 'パスワードが入力されなかったため、表示できません' : e?.message === 'big' ? 'ファイルが大きすぎるため、簡易表示できません。「ほかのアプリで開く」をお使いください' : 'ファイルを表示できませんでした。壊れているか、対応していない形式の可能性があります'); });
   return end;
 
