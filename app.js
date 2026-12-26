@@ -4,6 +4,7 @@ import * as G from './google.js';
 import * as T from './tasks.js';
 import * as F from './files.js';
 import { show } from './viewer.js';
+import { parseBulk } from './import.js';
 
 const pref = (k, d) => { try { return JSON.parse(localStorage.getItem('micnote.' + k)) ?? d; } catch { return d; } };
 const setPref = (k, v) => localStorage.setItem('micnote.' + k, JSON.stringify(v));
@@ -275,7 +276,7 @@ function draw() {
 function go(k) { const up = F.path(dir).length; dir = ''; picked = null; kindF = ''; if (up) history.go(-up); setPref('tab', tab = k); q = fq = ''; document.activeElement?.blur(); draw(); scrollTo(0, 0); if (k === 'cal' && G.active() && !evs.has(month)) loadMonth(month); }
 function addMenu() {
   const d = $('#dlg'), pick = f => () => { d.onclose = null; d.close(); f(); };
-  d.replaceChildren(h('button.menu', { onclick: pick(() => openTask(null, tab === 'cal' ? { due: sel } : {})) }, ic('task'), 'タスク'), h('button.menu', { onclick: pick(() => G.linked() ? openEvent(null, { day: tab === 'cal' ? sel : today() }) : G.configured ? G.login() : openSettings()) }, ic('cal'), G.linked() ? '予定' : '予定（Googleカレンダーをつなぐ）'), h('button.menu', { onclick: pick(() => openMemo()) }, ic('memo'), 'メモ'));
+  d.replaceChildren(h('button.menu', { onclick: pick(() => openTask(null, tab === 'cal' ? { due: sel } : {})) }, ic('task'), 'タスク'), h('button.menu', { onclick: pick(() => G.linked() ? openEvent(null, { day: tab === 'cal' ? sel : today() }) : G.configured ? G.login() : openSettings()) }, ic('cal'), G.linked() ? '予定' : '予定（Googleカレンダーをつなぐ）'), h('button.menu', { onclick: pick(() => openMemo()) }, ic('memo'), 'メモ'), h('button.menu', { onclick: pick(openBulk) }, ic('text'), 'まとめて取り込む'));
   d.onclose = null; d.showModal();
 }
 $('#dlg').addEventListener('click', e => { if (e.target === $('#dlg')) $('#dlg').close(); });
@@ -380,6 +381,48 @@ function openMemo(m0) {
     bs.forEach(b => grow(b.ta)); if (bs.length === 1 && !bs[0].x) bs[0].ta.placeholder = '本文を書く'; grow(ti); return ti;
   };
   const ti = build(); if (!m0) ti.focus();
+}
+
+/* ---------- まとめて取り込む ---------- */
+function openBulk() {
+  const list = () => T.getLists(), last = pref('lastList', ''), off = new Set();
+  let text = '', to = listF || last, d = parseBulk('');
+  // すでにある同じ名前のものは、最初は選ばない
+  const openTitles = () => new Set(Tk.all().filter(t => t.status !== 'done').map(t => t.title.trim()));
+  const read = v => {
+    text = v; d = parseBulk(v); off.clear();
+    const ts = openTitles(), ms = new Set(memos().map(m => m.title.trim()));
+    for (const t of d.tasks) if (t.dup = ts.has(t.title.trim())) off.add(t);
+    for (const m of d.memos) if (m.dup = !!m.title && ms.has(m.title.trim())) off.add(m);
+    show();
+  };
+  const row = (x, meta) => { const cb = chk(!off.has(x), `${x.title || '無題'}を取り込む`, () => { off.has(x) ? off.delete(x) : off.add(x); show(); });
+    return h('div.item', null, cb, h('button.body', { tabIndex: -1, onclick: () => cb.click() }, h('span.ttl', null, x.title || '無題'), h('span.meta', null, x.dup ? h('span.pill', null, '同じ名前のものがあります') : null, meta))); };
+  const box = h('div'), ta = h('textarea', { id: 'bulk', placeholder: '# タスク\n- パスポートを確認する @2027-01-02\n  有効期限も見る\n\n# メモ：旅行の注意事項\n- 本文', 'aria-label': '取り込む内容', oninput: e => read(e.target.value) });
+  function show() {
+    const ts = d.tasks.filter(t => !off.has(t)), ms = d.memos.filter(m => !off.has(m)), n = ts.length + ms.length, wait = gt() && !list().length && ts.length;
+    box.replaceChildren(...[
+      d.tasks.length ? [h('h2', null, 'タスク', h('span.n', null, d.tasks.length)), d.tasks.map(t => row(t, [t.due ? h('span', null, dayLabel(t.due)) : null, h('span', null, t.note.replace(/\n/g, ' ').slice(0, 60))]))] : null,
+      d.memos.length ? [h('h2', null, 'メモ', h('span.n', null, d.memos.length)), d.memos.map(m => row(m, h('span', null, memoText(m).slice(0, 60))))] : null,
+      d.skipped.length ? h('p.muted', null, `読み取れなかった行（${d.skipped.length}行）：${d.skipped.slice(0, 3).join(' ／ ').slice(0, 120)}`) : null,
+      text.trim() && !d.tasks.length && !d.memos.length ? h('p.muted', null, '「# タスク」か「# メモ：タイトル」の行から始めてください') : null,
+      gt() && ts.length && list().length > 1 ? prop('text', '追加先', h('select', { onchange(e) { to = e.target.value; } }, list().map(l => h('option', { value: l.id, selected: l.id === to }, l.name)))) : null,
+      wait ? h('p.muted', null, 'Googleタスクの読み込みが終わってからお試しください') : null,
+      n ? h('div.acts', null, h('button.btn.pri', { disabled: !!wait, onclick: () => take(ts, ms) }, `${n}件を取り込む`)) : null].flat(9).filter(Boolean));
+  }
+  function take(ts, ms) {
+    const now = Date.now(), ids = [], mids = [], ls = list();
+    if (gt() && ts.length && !ls.length) return toast('Googleタスクの読み込みが終わってからお試しください');
+    const where = gt() ? { list: ls.some(l => l.id === to) ? to : ls[0]?.id } : {};
+    // Googleタスクは新しいものが上に入るため、後ろから登録して並びを保つ
+    ts.map((t, i) => [t, i]).reverse().forEach(([t, i]) => { const id = S.newId(); ids.push(id); Tk.save(id, { title: t.title, note: t.note, due: t.due, status: t.done ? 'done' : 'todo', doneAt: t.done ? now : 0, created: now + i, ...where }); });
+    for (const m of ms) { const id = S.newId(); mids.push(id); S.save({ id, kind: 'memo', title: m.title, icon: 'page', pin: false, blocks: m.blocks, created: now }); }
+    closePage();
+    toast([ts.length ? `タスク${ts.length}件` : '', ms.length ? `メモ${ms.length}件` : ''].filter(Boolean).join('と') + 'を取り込みました', '元に戻す', () => { for (const id of ids) if (Tk.get(id)) Tk.remove(id); for (const id of mids) { const m = S.items.get(id); if (m && !m.deleted) S.remove(m); } });
+  }
+  openPage({ name: 'まとめて取り込む' }, [h('div.sheet', null, h('h1', null, 'まとめて取り込む'), h('p.muted', null, 'タスクとメモを書いたテキストを貼り付けるか、ファイルを選んでください。内容を確かめてから取り込めます。'),
+    h('div.acts.two', null, h('button.btn', { onclick: () => pick(false, async ([f]) => { if (f.size > 1e6) return toast('ファイルが大きすぎます。テキストファイルを選んでください'); try { ta.value = await f.text(); read(ta.value); } catch { toast('ファイルを読み込めませんでした。端末に保存してから選んでください'); } }) }, ic('folder', 's'), 'ファイルを選ぶ')),
+    h('div.area.bulk', null, ta), box)]);
 }
 
 /* ---------- 予定 ---------- */

@@ -46,7 +46,7 @@ h2{font-size:14px;font-weight:600;color:var(--sub);margin:26px 0 6px;display:fle
 .sheet{max-width:720px;margin:auto;padding:8px 20px}.title{font-size:28px;line-height:1.25;font-weight:700;margin:6px 0 14px}
 .prop{display:flex;min-height:44px;align-items:center;gap:8px;font-size:15px}.prop>label,.prop>.lb{width:104px;flex:none;color:var(--sub);display:flex;align-items:center;gap:7px}.prop input,.prop select{font-size:16px;min-height:40px;flex:1}.prop input[type=checkbox]{flex:none;width:22px;height:22px;min-height:0;accent-color:#2783de}.prop select{appearance:none;-webkit-appearance:none}.prop select option{color:#222;background:#fff}
 .opts{display:flex;flex-wrap:wrap;gap:2px}.opts button{min-height:40px;padding:0 3px;opacity:.5}.opts button .pill{display:block;padding:3px 9px}.opts [aria-pressed=true]{opacity:1}.opts [aria-pressed=true] .pill{box-shadow:0 0 0 1.5px var(--ink)}
-.area{border-top:1px solid var(--line);margin-top:10px;padding-top:14px}.area textarea{min-height:140px}
+.area{border-top:1px solid var(--line);margin-top:10px;padding-top:14px}.area textarea{min-height:140px}.bulk textarea{height:180px;overflow:auto;background:var(--soft);border-radius:8px;padding:10px 12px}
 .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:20px}
 .icons{display:flex;flex-wrap:wrap;gap:2px;border:1px solid var(--line);border-radius:10px;padding:6px;margin-top:8px}
 .blks{counter-reset:n}.blk{display:flex;gap:6px;padding:3px 0;counter-reset:n}.blk .mk{flex:none;width:22px;display:none}.blk textarea{overflow:hidden;line-height:1.6;min-height:26px}
