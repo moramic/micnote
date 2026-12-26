@@ -30,6 +30,7 @@ const P = {
   sync: '<path d="M19.500 9A8 8 0 0 0 5 8M4.500 4v4.500H9M4.500 15A8 8 0 0 0 19 16M19.500 20v-4.500H15"/>', check: '<path d="m5 12.500 4.500 4.500L19 7"/>', link: '<path d="M13 5h6v6M19 5l-9 9M10 6H5v13h13v-5"/>', x: '<path d="M6 6l12 12M18 6 6 18"/>',
   folder: '<path d="M3.500 6.500a2 2 0 0 1 2-2h4l2 2.500h7a2 2 0 0 1 2 2v8.500a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>', pdf: '<path d="M6 3.500h8l4.500 4.500v12.500H6zM14 3.500V8h4.500M9 17v-5h1.500a1.500 1.500 0 0 1 0 3H9M14 17v-5h2"/>',
   image: '<rect x="3.500" y="4.500" width="17" height="15" rx="2.500"/><circle cx="8.500" cy="9.500" r="1.500"/><path d="m4 17 5-4.500 3.500 3 3-3 5 4.500"/>', sheet: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 9.500h16M4 14.500h16M10 9.500V20"/>', film: '<rect x="3.500" y="5" width="17" height="14" rx="2.500"/><path d="m10 9 5 3-5 3z"/>',
+  more: '<circle cx="5.500" cy="12" r="1.200"/><circle cx="12" cy="12" r="1.200"/><circle cx="18.500" cy="12" r="1.200"/>', move: '<path d="M3.500 17.500v-11a2 2 0 0 1 2-2h4l2 2.500h7a2 2 0 0 1 2 2v8.500a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2zM9 13h6.500M13 10.500l2.500 2.500-2.500 2.500"/>', pen: '<path d="M4.500 19.500 6 15 16.500 4.500l3 3L9 18z"/>',
   // メモ用アイコン（白黒の線画）
   page: '<path d="M6 3.500h8l4.500 4.500v12.500H6zM14 3.500V8h4.500M9 12.500h6.500M9 16h4.500"/>',
   bulb: '<path d="M9 17.500c0-2.500-3-4-3-7.500a6 6 0 0 1 12 0c0 3.500-3 5-3 7.500zM9.500 20.500h5M12 17v-5"/>', book: '<path d="M12 6.500C9.500 4.500 6 4.500 3.500 5.500v13c2.500-1 6-1 8.500 1 2.500-2 6-2 8.500-1v-13c-2.500-1-6-1-8.500 1zM12 6.500v13"/>',
@@ -75,5 +76,23 @@ export function ask(msg, yes, danger) {
     d.replaceChildren(h('p', null, msg), h('div.row', null, h('button.btn', { onclick: () => d.close() }, 'キャンセル'),
       h('button.btn' + (danger ? '.red' : '.pri'), { onclick() { ok = true; d.close(); } }, yes)));
     d.onclose = () => res(ok); d.showModal();
+  });
+}
+// 縦に並んだ選択肢。選ばれた値を返す（閉じたら undefined）
+export function choose(msg, opts) {
+  return new Promise(res => {
+    const d = $('#dlg'); let v;
+    d.replaceChildren(msg ? h('p.mt', null, msg) : '', h('div.list', null, opts.map(([label, val, icon, o = {}]) => h('button.menu' + (o.red ? '.red' : ''), { disabled: o.off, bg: o.lv != null ? o.lv * 18 + 'px' : null, onclick() { v = val; d.close(); } }, icon ? ic(icon) : null, h('span', null, label)))));
+    d.onclose = () => res(v); d.showModal();
+  });
+}
+// 名前の入力。空やキャンセルなら ''
+export function askName(msg, value, yes) {
+  return new Promise(res => {
+    const d = $('#dlg'), i = h('input', { type: 'text', id: 'nm', value, maxLength: 100, 'aria-label': msg, autocomplete: 'off' }); let v = '';
+    const ok = () => { v = i.value.trim(); if (v) d.close(); };
+    i.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); ok(); } });
+    d.replaceChildren(h('p', null, msg), h('div.srch', null, i), h('div.row', null, h('button.btn', { onclick: () => d.close() }, 'キャンセル'), h('button.btn.pri', { onclick: ok }, yes)));
+    d.onclose = () => res(v); d.showModal(); i.focus(); i.select();
   });
 }

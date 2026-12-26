@@ -1,4 +1,4 @@
-import { $, h, ic, doodle, MEMO_ICONS, ymd, hm, parse, addD, today, WD, dayLabel, toast, ask } from './ui.js';
+import { $, h, ic, doodle, MEMO_ICONS, ymd, hm, parse, addD, today, WD, dayLabel, toast, ask, askName, choose } from './ui.js';
 import * as S from './store.js';
 import * as G from './google.js';
 import * as T from './tasks.js';
@@ -7,7 +7,7 @@ import { show } from './viewer.js';
 
 const pref = (k, d) => { try { return JSON.parse(localStorage.getItem('micnote.' + k)) ?? d; } catch { return d; } };
 const setPref = (k, v) => localStorage.setItem('micnote.' + k, JSON.stringify(v));
-let kindF = '', fq = '';
+let kindF = '', fq = '', dir = '', picked = null; // picked = 複数選択中の id（null なら通常表示）
 let tab = pref('tab', 'home'), view = pref('view', 'list'), listF = '', q = '';
 let sel = today(), month = sel.slice(0, 7), cals = [], hidden = new Set(pref('hidden', []));
 const evs = new Map(); let calMsg = '', loading = 0, syncing = false, syncMsg = '', tSync = false, tMsg = '';
@@ -175,18 +175,57 @@ const V = {
     return [h('h1', null, 'メモ'), h('label.srch', null, ic('search', 's'), h('input', { id: 'q', type: 'search', placeholder: 'メモを検索', 'aria-label': 'メモを検索', value: q, oninput(e) { q = e.target.value; box.replaceChildren(...memoList()); } })), box];
   },
 };
+const loc = id => ['ファイル', ...F.path(id).map(d => d.name)].join(' › ');
+const chosen = () => [...F.dirs, ...F.list].filter(m => picked.has(m.id));
 V.file = () => {
-  const box = h('div', { id: 'flist' }, fileList()), ks = Object.keys(F.KINDS).filter(k => F.list.some(f => F.kind(f) === k));
-  if (kindF && !ks.includes(kindF)) kindF = '';
-  const chip = (k, n) => h('button', { 'aria-pressed': String(kindF === k), onclick() { kindF = k; render(); } }, n);
-  return [h('h1', null, 'ファイル'), h('div.acts.two', null, h('button.btn', { onclick: () => pick(false, f => openFile(f[0])) }, ic('folder', 's'), '開いて見る'), h('button.btn.pri', { onclick: () => pick(true, keep) }, ic('plus', 's'), '一覧に追加')),
-    F.list.length ? [h('label.srch', null, ic('search', 's'), h('input', { id: 'fq', type: 'search', placeholder: 'ファイル名で検索', 'aria-label': 'ファイル名で検索', value: fq, oninput(e) { fq = e.target.value; box.replaceChildren(...fileList()); } })), ks.length > 1 ? h('div.chips', { id: 'kinds' }, chip('', 'すべて'), ks.map(k => chip(k, F.KINDS[k][0]))) : null] : null, box];
+  const box = h('div', { id: 'flist' }, fileList()), here = F.inside(dir), ks = Object.keys(F.KINDS).filter(k => here.some(f => F.kind(f) === k)), p = F.path(dir);
+  if (kindF && !ks.includes(kindF)) { kindF = ''; box.replaceChildren(...fileList()); }
+  const chip = (k, n) => h('button', { 'aria-pressed': String(kindF === k), onclick() { kindF = k; render(); } }, n), some = F.list.length || F.dirs.length;
+  return [dir ? h('div.crumb', null, h('button.ib', { 'aria-label': '上のフォルダへ', onclick: () => history.back() }, ic('back')), h('button', { onclick: () => history.go(-p.length) }, 'ファイル'), p.slice(0, -1).map((d, i) => [' › ', h('button', { onclick: () => history.go(i + 1 - p.length) }, d.name)])) : null,
+    h('h1', null, dir ? p.at(-1).name : 'ファイル'),
+    picked ? h('div.selbar', null, h('b', null, `${picked.size}件を選択中`), h('button.btn', { disabled: !picked.size, onclick: () => moveItems(chosen()) }, '移動'), h('button.btn.red', { disabled: !picked.size, onclick: () => delItems(chosen()) }, '削除'), h('button.btn', { onclick() { picked = null; render(); } }, '終了'))
+      : [h('div.acts.two', null, h('button.btn', { onclick: () => pick(false, f => openFile(f[0])) }, ic('folder', 's'), '開いて見る'), h('button.btn.pri', { onclick: () => pick(true, keep) }, ic('plus', 's'), dir ? 'ここに追加' : '一覧に追加')),
+        h('div.tools', null, h('button', { onclick: () => newDir(dir) }, ic('plus', 's'), '新しいフォルダ'), some ? h('button', { onclick() { picked = new Set(); render(); } }, ic('task', 's'), '選択') : null)],
+    here.length ? [h('label.srch', null, ic('search', 's'), h('input', { id: 'fq', type: 'search', placeholder: dir ? 'このフォルダの中を検索' : 'ファイル名で検索', 'aria-label': 'ファイル名で検索', value: fq, oninput(e) { fq = e.target.value; box.replaceChildren(...fileList()); } })), ks.length > 1 ? h('div.chips', { id: 'kinds' }, chip('', 'すべて'), ks.map(k => chip(k, F.KINDS[k][0]))) : null] : null, box];
 };
+// 検索・絞り込み中は下の階層も含めて探し、場所を添える
 function fileList() {
-  if (!F.list.length) return [h('div.empty', null, doodle(), h('b', null, 'よく見るファイルを残せます'), '端末のファイルを選ぶか、マイファイルの「共有」からMicNoteを選んでください')];
-  const k = fq.trim().toLowerCase(), l = F.list.filter(f => (!kindF || F.kind(f) === kindF) && f.name.toLowerCase().includes(k)).sort((a, b) => b.opened - a.opened);
-  return [...l.map(f => h('button.item', { onclick: async () => { try { openFile(await F.get(f), f); } catch (e) { toast(e.message || 'ファイルを開けませんでした'); } } }, h('span.cb', null, ic(F.KINDS[F.kind(f)][1])), h('span.body', null, h('span.ttl', null, f.name), h('span.meta', null, `${F.size(f.size)}　${dayLabel(ymd(new Date(f.added)))}に追加`)))),
-    h('p.muted', null, l.length ? `この端末に${F.list.length}件（${F.size(F.list.reduce((a, f) => a + f.size, 0))}）を保存しています` : '一致するファイルはありません')];
+  if (!F.list.length && !F.dirs.length) return [h('div.empty', null, doodle(), h('b', null, 'よく見るファイルを残せます'), '端末のファイルを選ぶか、マイファイルの「共有」からMicNoteを選んでください')];
+  const k = fq.trim().toLowerCase(), wide = !!(k || kindF), hit = m => m.name.toLowerCase().includes(k), ids = new Set(F.under(dir));
+  const ds = wide ? (kindF ? [] : F.dirs.filter(d => d.id !== dir && ids.has(d.id) && hit(d))) : F.subs(dir);
+  const fs = (wide ? F.inside(dir).filter(f => (!kindF || F.kind(f) === kindF) && hit(f)) : F.list.filter(f => f.dir === dir)).sort((a, b) => b.opened - a.opened);
+  const row = (m, icon, meta, open) => {
+    const on = picked?.has(m.id), body = h('button.body', picked ? { role: 'checkbox', 'aria-checked': String(on), onclick() { on ? picked.delete(m.id) : picked.add(m.id); render(); } } : { onclick: open }, h('span.ttl', null, m.name), h('span.meta', null, meta));
+    return h('div.item' + (on ? '.on' : ''), null, picked ? h('span.cb', { 'aria-hidden': 'true', 'aria-checked': String(on), onclick: () => body.click() }, h('i')) : null, h('span.cb', { 'aria-hidden': 'true', onclick: () => body.click() }, ic(icon)), body, picked ? null : h('button.ib', { 'aria-label': `${m.name}の操作`, onclick: () => itemMenu(m) }, ic('more')));
+  };
+  const l = [...ds.map(d => row(d, 'folder', `${F.inside(d.id).length}件のファイル${wide ? '　' + loc(d.parent) : ''}`, () => enter(d.id))),
+    ...fs.map(f => row(f, F.KINDS[F.kind(f)][1], `${F.size(f.size)}　${wide ? loc(f.dir) : dayLabel(ymd(new Date(f.added))) + 'に追加'}`, async () => { try { openFile(await F.get(f), f); } catch (e) { toast(e.message || 'ファイルを開けませんでした'); } }))];
+  return [...l, h('p.muted', null, !l.length ? (wide ? '一致するファイルはありません' : 'このフォルダは空です') : dir ? '' : `この端末に${F.list.length}件（${F.size(F.list.reduce((a, f) => a + f.size, 0))}）を保存しています`)];
+}
+function enter(id) { const p = F.path(id).slice(F.path(dir).length); for (const d of p) history.pushState({ d: d.id }, ''); dir = id; fq = kindF = ''; document.activeElement?.blur(); draw(); scrollTo(0, 0); }
+const run = async (fn, msg) => { try { await fn(); if (msg) toast(msg); return true; } catch (e) { toast(e.message || '保存できませんでした'); return false; } finally { render(); } };
+async function newDir(parent) { const n = await askName('新しいフォルダの名前', '', '作成'); let d; if (n) await run(async () => { d = await F.mkdir(n, parent); }, `「${n}」を作成しました`); return d; }
+async function itemMenu(m) {
+  const a = await choose(m.name, [['移動', 'mv', 'move'], ['名前を変更', 'rn', 'pen'], [m.folder ? 'フォルダを削除' : '一覧から削除', 'rm', 'trash', { red: true }]]);
+  if (a === 'mv') return moveItems([m]);
+  if (a === 'rm') return delItems([m]);
+  if (a !== 'rn') return;
+  const x = m.folder || !/^.+\.[^.]+$/.test(m.name) ? '' : m.name.slice(m.name.lastIndexOf('.')), old = x ? m.name.slice(0, -x.length) : m.name, n = await askName(m.folder ? 'フォルダの名前' : 'ファイルの名前', old, '変更');
+  if (n && n !== old) run(() => F.rename(m, n + x), '名前を変更しました');
+}
+async function moveItems(ms) {
+  const ban = new Set(ms.filter(m => m.folder).flatMap(m => F.under(m.id))), from = new Set(ms.map(m => m.folder ? m.parent : m.dir)), same = id => from.size === 1 && from.has(id), opts = [['ファイル（一番上）', '', 'home', { off: same(''), lv: 0 }]];
+  const walk = (id, lv) => { for (const d of F.subs(id)) if (!ban.has(d.id)) { opts.push([d.name, d.id, 'folder', { off: same(d.id), lv }]); walk(d.id, lv + 1); } }; walk('', 1);
+  let to = await choose(ms.length === 1 ? `「${ms[0].name}」の移動先` : `${ms.length}件の移動先`, [...opts, ['新しいフォルダを作って移動', '+new', 'plus']]);
+  if (to === '+new') to = (await newDir(dir && !ban.has(dir) ? dir : ''))?.id;
+  if (to != null && await run(() => F.move(ms, to), `「${to ? F.dir(to).name : 'ファイル'}」に移動しました`)) picked = null;
+}
+async function delItems(ms) {
+  const ds = ms.filter(m => m.folder), n = new Set(ds.flatMap(d => F.inside(d.id))).size, full = n || ds.some(d => F.subs(d.id).length); let deep = false;
+  const what = ms.length === 1 ? `「${ms[0].name}」` : `${ms.length}件`;
+  if (full) { const a = await choose(`${what}を削除しますか？\n${ds.length > 1 ? '選んだフォルダ' : 'フォルダ'}の中に${n ? `ファイルが${n}件` : 'フォルダが'}あります。端末にある元のファイルは消えません。`, [['フォルダだけ削除（中身は1つ上に移す）', 'keep', 'move'], ['中身もすべて削除', 'all', 'trash', { red: true }], ['キャンセル', undefined, 'x']]); if (!a) return; deep = a === 'all'; }
+  else if (!await ask(`${what}を削除しますか？${ds.length < ms.length ? '\n端末にある元のファイルは消えません。' : ''}`, '削除', true)) return;
+  if (await run(() => F.remove(ms, deep), '削除しました')) picked = null;
 }
 function pick(multiple, fn, accept) {
   document.getElementById('picker')?.remove();
@@ -196,8 +235,8 @@ function pick(multiple, fn, accept) {
 }
 async function keep(fs) {
   let n = 0, err = ''; if (fs.length > 1 || fs[0].size > 2e7) toast('保存しています…');
-  for (const f of fs) try { await F.add(f); n++; } catch (e) { err = e.message; }
-  toast(err ? (n ? `${n}件を残しました。` : '') + err : `${n}件を一覧に残しました`); render(); return n;
+  for (const f of fs) try { await F.add(f, tab === 'file' ? dir : ''); n++; } catch (e) { err = e.message; }
+  toast(err ? (n ? `${n}件を残しました。` : '') + err : `${n}件を${dir && tab === 'file' ? `「${F.dir(dir).name}」` : '一覧'}に残しました`); render(); return n;
 }
 async function openFile(f, meta) {
   const el = h('div.view'), me = { name: 'ファイル', end() { me.gone = true; me.stop?.(); } };
@@ -207,7 +246,7 @@ async function openFile(f, meta) {
   };
   const kb = meta ? null : h('button.btn.pri', { async onclick() { kb.disabled = true; if (await keep([f])) kb.remove(); else kb.disabled = false; } }, ic('plus', 's'), '一覧に残す');
   openPage(me, [h('div.sheet.wide', null, h('h2.fname', null, f.name), h('p.muted', null, `${F.KINDS[F.kind(f)][0]}　${F.size(f.size)}`), h('div.acts', null, kb, h('button.btn', { onclick: out }, ic('link', 's'), 'ほかのアプリで開く')), el)],
-    meta ? h('button.ib', { 'aria-label': '一覧から削除', async onclick() { if (!await ask(`「${f.name}」を一覧から削除しますか？\n元のファイルは消えません。`, '削除', true)) return; await F.remove(meta); closePage(); toast('一覧から削除しました'); } }, ic('trash')) : null);
+    meta ? h('button.ib', { 'aria-label': '一覧から削除', async onclick() { if (!await ask(`「${f.name}」を一覧から削除しますか？\n元のファイルは消えません。`, '削除', true)) return; await F.remove([meta]); closePage(); toast('一覧から削除しました'); } }, ic('trash')) : null);
   const stop = await show(f, el); if (me.gone) stop(); else me.stop = stop;
 }
 async function takeShared() {
@@ -233,7 +272,7 @@ function draw() {
   for (const [i, x] of keep) { const e = document.getElementById(i); if (e && x) e.scrollLeft = x; }
   $('#tabs').replaceChildren(...[['home', 'ホーム'], ['task', 'タスク'], ['+'], ['cal', 'カレンダー'], ['memo', 'メモ'], ['file', 'ファイル']].map(([k, n]) => k === '+' ? h('button.add', { 'aria-label': '新しく作る', onclick: addMenu }, h('span', null, ic('plus'))) : h('button', { 'aria-current': tab === k ? 'page' : null, onclick: () => go(k) }, ic(k === 'file' ? 'folder' : k), n)));
 }
-function go(k) { setPref('tab', tab = k); q = fq = ''; document.activeElement?.blur(); draw(); scrollTo(0, 0); if (k === 'cal' && G.active() && !evs.has(month)) loadMonth(month); }
+function go(k) { const up = F.path(dir).length; dir = ''; picked = null; kindF = ''; if (up) history.go(-up); setPref('tab', tab = k); q = fq = ''; document.activeElement?.blur(); draw(); scrollTo(0, 0); if (k === 'cal' && G.active() && !evs.has(month)) loadMonth(month); }
 function addMenu() {
   const d = $('#dlg'), pick = f => () => { d.onclose = null; d.close(); f(); };
   d.replaceChildren(h('button.menu', { onclick: pick(() => openTask(null, tab === 'cal' ? { due: sel } : {})) }, ic('task'), 'タスク'), h('button.menu', { onclick: pick(() => G.linked() ? openEvent(null, { day: tab === 'cal' ? sel : today() }) : G.configured ? G.login() : openSettings()) }, ic('cal'), G.linked() ? '予定' : '予定（Googleカレンダーをつなぐ）'), h('button.menu', { onclick: pick(() => openMemo()) }, ic('memo'), 'メモ'));
@@ -251,8 +290,8 @@ function openPage(o, nodes, extra) {
   if (!replace) history.pushState({ page: 1 }, '');
 }
 const closePage = () => history.back();
-addEventListener('popstate', async () => {
-  if (!cur) return;
+addEventListener('popstate', async e => {
+  if (!cur) { if (tab === 'file') { const d = F.dir(e.state?.d)?.id || ''; if (d !== dir) { dir = d; fq = kindF = ''; picked = null; draw(); scrollTo(0, 0); } } return; }
   if (cur.dirty?.()) { history.pushState({ page: 1 }, ''); if (await ask('変更を保存せずに閉じますか？', '閉じる', true)) { cur.dirty = null; closePage(); } return; }
   const c = cur; cur = null; $('#page').hidden = true; $('#page').replaceChildren(); $('#main').inert = $('#tabs').inert = false; document.body.style.overflow = '';
   c.end?.(); render(); S.flush();
@@ -425,6 +464,7 @@ try { await S.openStore(); await T.open(); await F.open(); cals = await S.kvGet(
 catch { document.body.prepend(h('p.note', null, 'この端末に保存できません。プライベートブラウズを解除して開き直してください')); throw new Error('storage unavailable'); }
 // 起動時の自動再接続と、片方が済んだあとのもう片方の再接続
 const shared = new URLSearchParams(location.search).has('shared');
+if (tab === 'file') dir = F.dir(history.state?.d)?.id || '';
 if (shared) history.replaceState(null, '', location.pathname);
 const rest = !shared && G.configured && navigator.onLine ? G.lapsed()[0] : null;
 if (rest && (back ? !back.err && back.who !== rest : G.auto.get())) G.login(rest, back ? back.silent : true);
